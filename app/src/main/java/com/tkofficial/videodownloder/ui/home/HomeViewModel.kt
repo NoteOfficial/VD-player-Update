@@ -187,7 +187,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun resolveEffectiveApiKey(s: AppSettings): String {
-        val stored = securityManager.decryptSecretString(s.encryptedExtractorApiKey)
+        val stored = ApiConfigManager.extractRawApiKey(
+            securityManager.decryptSecretString(s.encryptedExtractorApiKey)
+        )
         if (stored.isNotBlank()) return stored
         val normSaved = ApiConfigManager.normalizeEndpointInput(s.customExtractorEndpoint).baseUrl.trimEnd('/')
         val normDefault = CustomApiConfig.PRIMARY_ENDPOINT.trimEnd('/')

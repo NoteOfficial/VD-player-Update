@@ -31,15 +31,14 @@ object CustomApiConfig {
     @JvmField val RETRY_LIMIT: Int = 2
 
     private fun resolveBuildConfigApiKey(): String {
-        val raw = runCatching { BuildConfig.DOWNLOADER_API_KEY }.getOrDefault("").trim()
-        return if (raw.isBlank() || raw == KEY_PLACEHOLDER) "" else raw
+        val raw = runCatching { BuildConfig.DOWNLOADER_API_KEY }.getOrDefault("")
+        return ApiConfigManager.extractRawApiKey(raw)
     }
 
     fun isConfigured(): Boolean = API_ENABLED && PRIMARY_ENDPOINT.isNotBlank()
 
     fun effectiveApiKey(): String {
-        val trimmed = API_KEY.trim()
-        return if (trimmed.isBlank() || trimmed == KEY_PLACEHOLDER) "" else trimmed
+        return ApiConfigManager.extractRawApiKey(API_KEY)
     }
 
     fun toFileConfig(): MediaServiceFileConfig = MediaServiceFileConfig(

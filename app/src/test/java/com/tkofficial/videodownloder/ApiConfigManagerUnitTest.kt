@@ -180,4 +180,20 @@ class ApiConfigManagerUnitTest {
         assertTrue(teraUrl.contains("link=https%3A%2F%2Fterabox.com%2Fs%2Fdemo123"))
         assertFalse(teraUrl.contains("&url="))
     }
+
+    @Test
+    fun `extractRawApiKey extracts key from full URL, query pair, Bearer prefix, and rejects placeholder`() {
+        assertEquals("plain-key-123", ApiConfigManager.extractRawApiKey("  plain-key-123  "))
+        assertEquals(
+            "demo-key-456",
+            ApiConfigManager.extractRawApiKey(
+                "https://all-downloader-by.synaxbots.workers.dev/?api_key=demo-key-456&url=https://www.facebook.com/share/r/demo/"
+            )
+        )
+        assertEquals("demo-key-789", ApiConfigManager.extractRawApiKey("api_key=demo-key-789&url=https://example.com"))
+        assertEquals("demo-key-000", ApiConfigManager.extractRawApiKey("Bearer demo-key-000"))
+        assertEquals("", ApiConfigManager.extractRawApiKey("YOUR_DOWNLOADER_API_KEY"))
+        assertEquals("", ApiConfigManager.extractRawApiKey("https://example.com/?url=https://video.example.com"))
+        assertEquals("", ApiConfigManager.extractRawApiKey("   "))
+    }
 }

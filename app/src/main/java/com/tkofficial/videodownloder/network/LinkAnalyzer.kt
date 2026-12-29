@@ -185,7 +185,8 @@ class LinkAnalyzer(
         return runCatching {
             val normalized = ApiConfigManager.normalizeEndpointInput(rawEndpoint)
             val endpoint = normalized.baseUrl
-            val effectiveKey = apiKey.trim().ifBlank { normalized.extractedApiKey.orEmpty() }
+            val effectiveKey = ApiConfigManager.extractRawApiKey(apiKey)
+                .ifBlank { normalized.extractedApiKey.orEmpty() }
             val ver = apiVersion.ifBlank { "v1" }
             val payloadJson = tolerantJson.encodeToString(
                 JsonObject.serializer(),

@@ -147,7 +147,17 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
                 val endpointsChanged = currentNorm.baseUrl != current.customExtractorEndpoint.trim() ||
                     secondaryNorm.baseUrl != current.secondaryExtractorEndpoint.trim() ||
                     backupNorm.baseUrl != current.backupExtractorEndpoint.trim()
+                val decryptedExisting = if (current.encryptedExtractorApiKey.isNotBlank()) {
+                    runCatching {
+                        container.securityManager.decryptSecretString(current.encryptedExtractorApiKey)
+                    }.getOrDefault("")
+                } else {
+                    ""
+                }
+                val cleanedExisting = ApiConfigManager.extractRawApiKey(decryptedExisting)
+                val storedKeyNeedsCleanup = decryptedExisting.isNotBlank() && cleanedExisting != decryptedExisting.trim()
                 val rawKeyToSeed = when {
+                    storedKeyNeedsCleanup -> cleanedExisting
                     current.encryptedExtractorApiKey.isNotBlank() -> ""
                     !currentNorm.extractedApiKey.isNullOrBlank() -> currentNorm.extractedApiKey
                     customKey.isNotBlank() && (
@@ -156,7 +166,7 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
                         ) -> customKey
                     else -> ""
                 }
-                if (endpointsChanged || rawKeyToSeed.isNotBlank()) {
+                if (endpointsChanged || storedKeyNeedsCleanup || rawKeyToSeed.isNotBlank()) {
                     val encryptedSeed = if (rawKeyToSeed.isNotBlank()) {
                         runCatching { container.securityManager.encryptSecretString(rawKeyToSeed) }.getOrDefault("")
                     } else {
@@ -167,10 +177,10 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
                             customExtractorEndpoint = currentNorm.baseUrl,
                             secondaryExtractorEndpoint = secondaryNorm.baseUrl,
                             backupExtractorEndpoint = backupNorm.baseUrl,
-                            encryptedExtractorApiKey = if (s.encryptedExtractorApiKey.isBlank() && encryptedSeed.isNotBlank()) {
-                                encryptedSeed
-                            } else {
-                                s.encryptedExtractorApiKey
+                            encryptedExtractorApiKey = when {
+                                storedKeyNeedsCleanup && encryptedSeed.isNotBlank() -> encryptedSeed
+                                s.encryptedExtractorApiKey.isBlank() && encryptedSeed.isNotBlank() -> encryptedSeed
+                                else -> s.encryptedExtractorApiKey
                             }
                         )
                     }

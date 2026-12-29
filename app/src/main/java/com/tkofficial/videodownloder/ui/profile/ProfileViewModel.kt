@@ -189,7 +189,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 _statusMessage.value = locString(R.string.api_invalid_url_error)
                 return@launch
             }
-            val effectiveRawKey = rawApiKey.trim().ifBlank { primaryNorm.extractedApiKey.orEmpty() }
+            val effectiveRawKey = ApiConfigManager.extractRawApiKey(rawApiKey)
+                .ifBlank { primaryNorm.extractedApiKey.orEmpty() }
             val encrypted = withContext(Dispatchers.IO) {
                 when {
                     clearStoredKey -> ""
@@ -243,9 +244,21 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     retryLimit = retryLimit.coerceIn(0, 5)
                 )
                 val key = withContext(Dispatchers.IO) {
-                    rawApiKey.trim()
+                    ApiConfigManager.extractRawApiKey(rawApiKey)
                         .ifBlank { primaryNorm.extractedApiKey.orEmpty() }
-                        .ifBlank { securityManager.decryptSecretString(candidate.encryptedExtractorApiKey) }
+                        .ifBlank {
+                            ApiConfigManager.extractRawApiKey(
+                                securityManager.decryptSecretString(candidate.encryptedExtractorApiKey)
+                            )
+                        }
+                        .ifBlank {
+                            val normDefault = com.tkofficial.videodownloder.network.CustomApiConfig.PRIMARY_ENDPOINT.trimEnd('/')
+                            if (primaryNorm.baseUrl.trimEnd('/') == normDefault) {
+                                com.tkofficial.videodownloder.network.CustomApiConfig.effectiveApiKey()
+                            } else {
+                                ""
+                            }
+                        }
                 }
                 val result = apiConfigManager.testConnection(candidate, key)
                 _apiTestResult.value = result

@@ -351,4 +351,51 @@ class LinkAnalyzerUnitTest {
         assertTrue(requests[0].second.contains("url=https%3A%2F%2Fwww.facebook.com%2Fshare%2Fr%2Fdemo%2F"))
         assertFalse(requests[0].second.contains("old.example.com"))
     }
+
+    @Test
+    fun `analyze extracts raw key when full URL is stored in decryptedApiKey`() = runTest {
+        var capturedUrl = ""
+        var capturedApiKeyHeader = ""
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                capturedUrl = req.url.toString()
+                capturedApiKeyHeader = req.header("X-API-Key").orEmpty()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """
+                        {
+                          "ok": true,
+                          "platform": "facebook",
+                          "mediaType": "video",
+                          "mediaUrl": "https://cdn.example.com/reel_720.mp4"
+                        }
+                        """.trimIndent().toResponseBody("application/json".toMediaType())
+                    )
+                    .build()
+            })
+            .build()
+
+        val testAnalyzer = LinkAnalyzer(client)
+        val result = testAnalyzer.analyze(
+            rawUrl = "https://www.facebook.com/share/r/target/",
+            allowHttp = false,
+            timeoutSeconds = 15,
+            customEndpoint = "https://all-downloader-by.synaxbots.workers.dev/",
+            decryptedApiKey = "https://all-downloader-by.synaxbots.workers.dev/?api_key=demo-secret-key&url=https://old.example.com/",
+            retryLimit = 0,
+            apiEnabled = true
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals("demo-secret-key", capturedApiKeyHeader)
+        assertTrue(capturedUrl.contains("api_key=demo-secret-key"))
+        assertTrue(capturedUrl.contains("url=https%3A%2F%2Fwww.facebook.com%2Fshare%2Fr%2Ftarget%2F"))
+        assertFalse(capturedUrl.contains("old.example.com"))
+    }
 }

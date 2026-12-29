@@ -144,6 +144,32 @@ class ApiConfigManager(
             return NormalizedEndpoint(baseUrl = cleanUrl, extractedApiKey = extractedKey)
         }
 
+        fun extractRawApiKey(rawInput: String): String {
+            val trimmed = rawInput.trim()
+            if (trimmed.isBlank() || trimmed == "YOUR_DOWNLOADER_API_KEY") return ""
+            if (trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true)
+            ) {
+                return normalizeEndpointInput(trimmed).extractedApiKey.orEmpty().trim()
+            }
+            val lower = trimmed.lowercase(Locale.US)
+            if (lower.startsWith("bearer ")) {
+                return trimmed.substring(7).trim()
+            }
+            val queryLike = if (trimmed.startsWith("?")) trimmed.substring(1) else trimmed
+            val queryMatch = Regex(
+                """^(?:api_key|apikey|key|token)=([^&\s]+)""",
+                RegexOption.IGNORE_CASE
+            ).find(queryLike)
+            if (queryMatch != null) {
+                val rawVal = queryMatch.groupValues[1]
+                return runCatching {
+                    java.net.URLDecoder.decode(rawVal, "UTF-8").trim()
+                }.getOrDefault(rawVal.trim())
+            }
+            return trimmed
+        }
+
         fun prefersGetQueryMethod(rawEndpoint: String): Boolean {
             val trimmed = rawEndpoint.trim()
             val httpUrl = trimmed.toHttpUrlOrNull() ?: return false
@@ -270,7 +296,7 @@ class ApiConfigManager(
         for (rawEndpoint in endpoints) {
             val normalized = normalizeEndpointInput(rawEndpoint)
             val endpoint = normalized.baseUrl
-            val effectiveKey = decryptedApiKey.trim().ifBlank { normalized.extractedApiKey.orEmpty() }
+            val effectiveKey = extractRawApiKey(decryptedApiKey).ifBlank { normalized.extractedApiKey.orEmpty() }
             val host = FormatUtils.extractHost(endpoint)
             val attempts = (settings.retryLimit.coerceIn(0, 3)) + 1
             val preferGetProbe = prefersGetQueryMethod(rawEndpoint)
