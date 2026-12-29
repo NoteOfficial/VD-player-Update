@@ -11,10 +11,12 @@ import com.tkofficial.videodownloder.database.FavoriteEntity
 import com.tkofficial.videodownloder.database.PlaylistEntity
 import com.tkofficial.videodownloder.database.VideoBookmarkEntity
 import com.tkofficial.videodownloder.database.VaultMetadataEntity
+import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.repositories.BackupEnvelope
 import com.tkofficial.videodownloder.repositories.VaultRepository
 import com.tkofficial.videodownloder.security.SecurityManager
 import com.tkofficial.videodownloder.utilities.FormatUtils
+import com.tkofficial.videodownloder.utilities.MediaStoreExporter
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -23,6 +25,7 @@ import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -223,5 +226,65 @@ class DatabaseAndBackupRobolectricTest {
 
         validBlob.delete()
         tamperedBlob.delete()
+    }
+
+    @Test
+    fun `getExistingActiveOrCompleted includes active and completed but excludes failed and cancelled`() = runTest {
+        val dao = db.downloadDao()
+        val statuses = listOf("QUEUED", "DOWNLOADING", "PAUSED", "COMPLETED", "FAILED", "CANCELLED")
+        statuses.forEachIndexed { idx, status ->
+            dao.enqueueDownload(
+                entity = DownloadEntity(
+                    url = "https://example.com/item_$idx.mp4",
+                    resolvedUrl = "https://example.com/cdn_$idx.mp4",
+                    title = "Item $idx",
+                    fileName = "item_$idx.mp4",
+                    mimeType = "video/mp4",
+                    mediaType = "VIDEO",
+                    platform = "example.com",
+                    status = status,
+                    totalBytes = 1024L
+                ),
+                wifiOnly = false,
+                maxSpeedKbps = 0
+            )
+        }
+
+        val existing = dao.getExistingActiveOrCompleted()
+        val existingStatuses = existing.map { it.status }.toSet()
+        assertEquals(4, existing.size)
+        assertTrue(existingStatuses.containsAll(setOf("QUEUED", "DOWNLOADING", "PAUSED", "COMPLETED")))
+        assertTrue("FAILED" !in existingStatuses)
+        assertTrue("CANCELLED" !in existingStatuses)
+    }
+
+    @Test
+    fun `mediaStoreExporter returns null safely for missing or empty source files`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val missing = File(context.cacheDir, "does_not_exist_123.mp4")
+        assertNull(
+            MediaStoreExporter.exportToPublicGallery(
+                context = context,
+                sourceFile = missing,
+                category = MediaCategory.VIDEO,
+                mimeType = "video/mp4"
+            )
+        )
+
+        val empty = File(context.cacheDir, "empty_test_file.jpg").apply {
+            writeBytes(ByteArray(0))
+        }
+        try {
+            assertNull(
+                MediaStoreExporter.exportToPublicGallery(
+                    context = context,
+                    sourceFile = empty,
+                    category = MediaCategory.IMAGE,
+                    mimeType = "image/jpeg"
+                )
+            )
+        } finally {
+            empty.delete()
+        }
     }
 }

@@ -38,11 +38,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -91,6 +94,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
@@ -125,6 +129,7 @@ import com.tkofficial.videodownloder.models.DeviceMediaItem
 import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.ui.themes.LocalVaTokens
 import com.tkofficial.videodownloder.utilities.FormatUtils
+import com.tkofficial.videodownloder.utilities.MediaStoreExporter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -468,18 +473,26 @@ fun VideoPlayerScreen(
                             onClick = { isLocked = false },
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
+                                .displayCutoutPadding()
                                 .padding(16.dp)
-                                .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                                .background(Color.Black.copy(alpha = 0.65f), CircleShape)
                         ) {
                             Icon(Icons.Rounded.Lock, contentDescription = stringResource(R.string.vp_unlock_screen), tint = Color.White)
                         }
                     } else {
-                        // Top Bar
+                        // Top Bar (positioned cleanly below status bar & camera cutout)
                         Row(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.42f), Color.Transparent)
+                                    )
+                                )
+                                .statusBarsPadding()
+                                .displayCutoutPadding()
+                                .padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 18.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(onClick = onBack) {
@@ -550,13 +563,19 @@ fun VideoPlayerScreen(
                             }
                         }
 
-                        // Bottom Controls & Feature Strip
+                        // Bottom Controls & Feature Strip (positioned cleanly above gesture bar)
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .background(Color.Black.copy(alpha = 0.6f))
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f), Color.Black.copy(alpha = 0.84f))
+                                    )
+                                )
+                                .navigationBarsPadding()
+                                .displayCutoutPadding()
+                                .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 12.dp)
                         ) {
                             VideoSeekBarRow(
                                 exoPlayer = exoPlayer,
@@ -844,8 +863,16 @@ private fun VideoSeekBarRow(
             delay(350L)
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(FormatUtils.formatDuration(posMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            FormatUtils.formatDuration(posMs),
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(end = 4.dp)
+        )
         Slider(
             value = if (durationMs > 0) (posMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
             onValueChange = {
@@ -856,9 +883,17 @@ private fun VideoSeekBarRow(
                 exoPlayer.seekTo(posMs)
                 isScrubbing = false
             },
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 6.dp)
+                .height(36.dp)
         )
-        Text(FormatUtils.formatDuration(durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
+        Text(
+            FormatUtils.formatDuration(durationMs),
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(start = 4.dp)
+        )
     }
 }
 
@@ -889,9 +924,18 @@ private fun captureVideoScreenshot(
                         FileOutputStream(outFile).use { fos ->
                             bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
                         }
+                        val exported = runCatching {
+                            MediaStoreExporter.exportToPublicGallery(
+                                context = context,
+                                sourceFile = outFile,
+                                category = MediaCategory.IMAGE,
+                                mimeType = "image/png",
+                                displayName = outFile.name
+                            )
+                        }.getOrNull()
                         val app = context.applicationContext as? DownloaderVaApp
                         if (app != null) {
-                            val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", outFile).toString()
+                            val uri = exported?.contentUriString ?: androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", outFile).toString()
                             app.container.database.galleryDao().insertMedia(
                                 DownloadedMediaEntity(
                                     title = outFile.nameWithoutExtension,

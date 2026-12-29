@@ -3,7 +3,6 @@ package com.tkofficial.videodownloder.download
 import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
-import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -33,6 +32,7 @@ import com.tkofficial.videodownloder.network.ApiConfigManager
 import com.tkofficial.videodownloder.notifications.NotificationHelper
 import com.tkofficial.videodownloder.services.DownloadForegroundService
 import com.tkofficial.videodownloder.utilities.FormatUtils
+import com.tkofficial.videodownloder.utilities.MediaStoreExporter
 import com.tkofficial.videodownloder.workers.ScheduledDownloadWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -132,8 +132,16 @@ class DownloadManagerEngine(
         val settings = prefsRepo.settingsFlow.first()
         latestSettings = settings
         if (settings.duplicateCheckEnabled) {
-            val existing = downloadDao.findByResolvedOrSourceUrl(option.downloadUrl)
-            if (existing != null && existing.status in setOf("QUEUED", "DOWNLOADING", "PAUSED", "COMPLETED")) {
+            val normSource = FormatUtils.normalizeComparableUrl(analyzed.sourceUrl)
+            val normResolved = FormatUtils.normalizeComparableUrl(option.downloadUrl)
+            val existing = downloadDao.getExistingActiveOrCompleted().firstOrNull { item ->
+                item.url == analyzed.sourceUrl ||
+                    item.resolvedUrl == option.downloadUrl ||
+                    item.url == option.downloadUrl ||
+                    (normSource.isNotBlank() && FormatUtils.normalizeComparableUrl(item.url) == normSource) ||
+                    (normResolved.isNotBlank() && FormatUtils.normalizeComparableUrl(item.resolvedUrl) == normResolved)
+            }
+            if (existing != null) {
                 return@withContext Result.failure(
                     IllegalStateException("Duplicate link already exists in downloads (${existing.fileName}).")
                 )
@@ -324,6 +332,7 @@ class DownloadManagerEngine(
             if (item != null && deleteLocalFile) {
                 File(item.localPath).delete()
                 File("${item.localPath}.part").delete()
+                MediaStoreExporter.deleteExportedUri(context, item.contentUri)
                 galleryDao.deleteMediaByDownloadId(id)
             }
             downloadDao.deleteById(id)
@@ -351,6 +360,10 @@ class DownloadManagerEngine(
                 for (item in queued) {
                     if (activeJobs.size >= maxConcurrent) break
                     if (activeJobs.containsKey(item.id)) continue
+                    if (item.retryCount > 2) {
+                        failDownload(item, item.errorMessage ?: "Download stopped after maximum retry attempts.")
+                        continue
+                    }
                     if (!canDownloadOnCurrentNetwork(settings.wifiOnlyDownloads)) break
 
                     val job = scope.launch {
@@ -582,41 +595,49 @@ class DownloadManagerEngine(
                 )
                 downloadDao.update(updatedEntity)
                 downloadDao.removeFromQueue(downloadId)
-                downloadDao.insertHistory(
-                    DownloadHistoryEntity(
-                        downloadId = downloadId,
-                        url = updatedEntity.url,
-                        title = updatedEntity.title,
-                        fileName = updatedEntity.fileName,
-                        fileSize = finalSize,
-                        mimeType = updatedEntity.mimeType,
-                        platform = updatedEntity.platform,
-                        status = "COMPLETED"
+                runCatching {
+                    downloadDao.insertHistory(
+                        DownloadHistoryEntity(
+                            downloadId = downloadId,
+                            url = updatedEntity.url,
+                            title = updatedEntity.title,
+                            fileName = updatedEntity.fileName,
+                            fileSize = finalSize,
+                            mimeType = updatedEntity.mimeType,
+                            platform = updatedEntity.platform,
+                            status = "COMPLETED"
+                        )
                     )
-                )
-
-                registerCompletedMedia(updatedEntity, finalFile)
-
-                if (latestSettings.notifyCompletedDownloads) {
-                    notificationHelper.notifyDownloadCompleted(updatedEntity)
-                } else {
-                    notificationHelper.cancelProgressNotification(downloadId)
                 }
 
-                systemDao.insertNotification(
-                    AppNotificationEntity(
-                        category = "DOWNLOAD",
-                        title = "Download Completed",
-                        message = "${updatedEntity.fileName} (${FormatUtils.formatBytes(finalSize)})",
-                        actionTarget = "home"
+                val exportedEntity = runCatching {
+                    registerCompletedMedia(updatedEntity, finalFile)
+                }.getOrDefault(updatedEntity)
+
+                runCatching {
+                    if (latestSettings.notifyCompletedDownloads) {
+                        notificationHelper.notifyDownloadCompleted(exportedEntity)
+                    } else {
+                        notificationHelper.cancelProgressNotification(downloadId)
+                    }
+                }
+
+                runCatching {
+                    systemDao.insertNotification(
+                        AppNotificationEntity(
+                            category = "DOWNLOAD",
+                            title = "Download Completed",
+                            message = "${exportedEntity.fileName} (${FormatUtils.formatBytes(finalSize)})",
+                            actionTarget = "home"
+                        )
                     )
-                )
+                }
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             val current = downloadDao.getById(downloadId) ?: return
-            if (current.status == "PAUSED" || current.status == "CANCELLED") return
+            if (current.status in setOf("PAUSED", "CANCELLED", "COMPLETED", "FAILED")) return
             val reason = e.localizedMessage ?: "Network or storage I/O error"
             if (latestSettings.autoRetryOnFailure && current.retryCount < 2) {
                 downloadDao.update(
@@ -627,7 +648,7 @@ class DownloadManagerEngine(
                         updatedAt = System.currentTimeMillis()
                     )
                 )
-                delay(2000L)
+                delay(2000L * (current.retryCount + 1))
             } else {
                 failDownload(current, reason)
             }
@@ -666,13 +687,35 @@ class DownloadManagerEngine(
         )
     }
 
-    private suspend fun registerCompletedMedia(entity: DownloadEntity, file: File) {
+    private suspend fun registerCompletedMedia(entity: DownloadEntity, file: File): DownloadEntity {
         val cat = runCatching { MediaCategory.valueOf(entity.mediaType) }.getOrDefault(MediaCategory.OTHER)
+
+        // Export ALL completed files to public device folders (Movies/Pictures/Music/Downloads -> "VD Player")
+        val exported = runCatching {
+            MediaStoreExporter.exportToPublicGallery(
+                context = context,
+                sourceFile = file,
+                category = cat,
+                mimeType = entity.mimeType,
+                displayName = entity.fileName
+            )
+        }.getOrNull()
+
+        val fallbackUriStr = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file).toString()
+        val effectiveUriStr = exported?.contentUriString?.takeIf { it.isNotBlank() } ?: fallbackUriStr
+        val updatedEntity = if (effectiveUriStr != entity.contentUri) {
+            entity.copy(contentUri = effectiveUriStr).also {
+                runCatching { downloadDao.update(it) }
+            }
+        } else {
+            entity
+        }
+
         val galleryType = when (cat) {
             MediaCategory.IMAGE -> "PHOTO"
             MediaCategory.VIDEO -> "VIDEO"
             MediaCategory.AUDIO -> "AUDIO"
-            else -> return // Only media files belong in Gallery/Player downloaded collections
+            else -> return updatedEntity // Only media files belong in Gallery/Player downloaded collections
         }
 
         var durationMs = 0L
@@ -689,30 +732,22 @@ class DownloadManagerEngine(
             }
         }
 
-        val uriStr = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file).toString()
         galleryDao.insertMedia(
             DownloadedMediaEntity(
-                downloadId = entity.id,
-                title = entity.title,
-                fileName = entity.fileName,
+                downloadId = updatedEntity.id,
+                title = updatedEntity.title,
+                fileName = updatedEntity.fileName,
                 filePath = file.absolutePath,
-                contentUri = uriStr,
+                contentUri = effectiveUriStr,
                 mediaType = galleryType,
-                mimeType = entity.mimeType,
+                mimeType = updatedEntity.mimeType,
                 sizeBytes = file.length(),
                 durationMs = durationMs,
                 width = width,
                 height = height
             )
         )
-        runCatching {
-            MediaScannerConnection.scanFile(
-                context,
-                arrayOf(file.absolutePath),
-                arrayOf(entity.mimeType),
-                null
-            )
-        }
+        return updatedEntity
     }
 
     private fun canDownloadOnCurrentNetwork(wifiOnly: Boolean): Boolean {

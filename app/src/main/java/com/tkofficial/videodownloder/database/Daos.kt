@@ -34,6 +34,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE (resolvedUrl = :targetUrl OR url = :targetUrl) AND status != 'CANCELLED' LIMIT 1")
     suspend fun findByResolvedOrSourceUrl(targetUrl: String): DownloadEntity?
 
+    @Query("SELECT * FROM downloads WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED', 'COMPLETED')")
+    suspend fun getExistingActiveOrCompleted(): List<DownloadEntity>
+
     @Query("SELECT * FROM downloads WHERE status = 'QUEUED' ORDER BY priority DESC, createdAt ASC")
     suspend fun getQueuedOnce(): List<DownloadEntity>
 

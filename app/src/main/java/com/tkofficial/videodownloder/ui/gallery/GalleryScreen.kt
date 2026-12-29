@@ -25,17 +25,22 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -528,63 +533,61 @@ fun GalleryScreen(
                 }
             }
         } else {
-            AnimatedContent(
-                targetState = isGrid,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "gallery_view_mode"
-            ) { gridMode ->
-                if (gridMode) {
-                    val gridItemShape = remember(tokens.smallRadius) { RoundedCornerShape(tokens.smallRadius) }
-                    val hasAnySelection = selectedIds.isNotEmpty()
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(gridColumns.coerceIn(2, 5)),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(mediaList, key = { it.id }, contentType = { it.mediaType }) { item ->
-                            val isSelected = selectedIds.contains(item.id)
-                            GalleryGridTile(
-                                item = item,
-                                gridColumns = gridColumns,
-                                isSelected = isSelected,
-                                hasAnySelection = hasAnySelection,
-                                gridItemShape = gridItemShape,
-                                showFileNames = showFileNames,
-                                onTileClick = {
-                                    if (hasAnySelection) {
-                                        viewModel.toggleSelection(item.id)
-                                    } else if (item.mediaType == "VIDEO") {
-                                        onPlayVideo(mediaPlayUri(item), item.title)
-                                    } else {
-                                        viewerItem = item
-                                    }
-                                },
-                                onToggleSelection = { viewModel.toggleSelection(item.id) }
-                            )
-                        }
+            val gridState = rememberLazyGridState()
+            val listState = rememberLazyListState()
+            if (isGrid) {
+                val gridItemShape = remember(tokens.smallRadius) { RoundedCornerShape(tokens.smallRadius) }
+                val hasAnySelection = selectedIds.isNotEmpty()
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(gridColumns.coerceIn(2, 5)),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(mediaList, key = { it.id }, contentType = { it.mediaType }) { item ->
+                        val isSelected = selectedIds.contains(item.id)
+                        GalleryGridTile(
+                            item = item,
+                            gridColumns = gridColumns,
+                            isSelected = isSelected,
+                            hasAnySelection = hasAnySelection,
+                            gridItemShape = gridItemShape,
+                            showFileNames = showFileNames,
+                            onTileClick = {
+                                if (hasAnySelection) {
+                                    viewModel.toggleSelection(item.id)
+                                } else if (item.mediaType == "VIDEO") {
+                                    onPlayVideo(mediaPlayUri(item), item.title)
+                                } else {
+                                    viewerItem = item
+                                }
+                            },
+                            onToggleSelection = { viewModel.toggleSelection(item.id) }
+                        )
                     }
-                } else {
-                    val listThumbShape = remember { RoundedCornerShape(10.dp) }
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(mediaList, key = { it.id }, contentType = { it.mediaType }) { item ->
-                            GalleryListItem(
-                                item = item,
-                                listThumbShape = listThumbShape,
-                                onOpen = {
-                                    if (item.mediaType == "VIDEO") {
-                                        onPlayVideo(mediaPlayUri(item), item.title)
-                                    } else {
-                                        viewerItem = item
-                                    }
-                                },
-                                onToggleFavorite = { viewModel.toggleFavorite(item) },
-                                onShare = { viewModel.shareItem(item) }
-                            )
-                        }
+                }
+            } else {
+                val listThumbShape = remember { RoundedCornerShape(10.dp) }
+                LazyColumn(
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(mediaList, key = { it.id }, contentType = { it.mediaType }) { item ->
+                        GalleryListItem(
+                            item = item,
+                            listThumbShape = listThumbShape,
+                            onOpen = {
+                                if (item.mediaType == "VIDEO") {
+                                    onPlayVideo(mediaPlayUri(item), item.title)
+                                } else {
+                                    viewerItem = item
+                                }
+                            },
+                            onToggleFavorite = { viewModel.toggleFavorite(item) },
+                            onShare = { viewModel.shareItem(item) }
+                        )
                     }
                 }
             }
@@ -631,7 +634,10 @@ fun GalleryScreen(
         val current = photosForSlideshow[slideshowIndex.coerceIn(0, photosForSlideshow.lastIndex)]
         Dialog(
             onDismissRequest = { slideshowActive = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                 val slideReq = remember(current.id, current.filePath, current.contentUri) {
@@ -650,12 +656,20 @@ fun GalleryScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.5f))
-                        .padding(16.dp),
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .statusBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("${current.title} (${slideshowIndex + 1}/${photosForSlideshow.size})", color = Color.White)
+                    Text(
+                        "${current.title} (${slideshowIndex + 1}/${photosForSlideshow.size})",
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     VaIconButton(onClick = { slideshowActive = false }) {
                         Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.btn_close), tint = Color.White)
                     }
@@ -797,7 +811,10 @@ private fun FullscreenImageViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(
             modifier = Modifier
@@ -876,6 +893,7 @@ private fun FullscreenImageViewerDialog(
                     onClick = onPrev,
                     modifier = Modifier
                         .align(Alignment.CenterStart)
+                        .displayCutoutPadding()
                         .padding(start = 8.dp)
                         .background(Color.Black.copy(alpha = 0.48f), RoundedCornerShape(50))
                 ) {
@@ -892,6 +910,7 @@ private fun FullscreenImageViewerDialog(
                     onClick = onNext,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
+                        .displayCutoutPadding()
                         .padding(end = 8.dp)
                         .background(Color.Black.copy(alpha = 0.48f), RoundedCornerShape(50))
                 ) {
@@ -907,7 +926,9 @@ private fun FullscreenImageViewerDialog(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -927,7 +948,9 @@ private fun FullscreenImageViewerDialog(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.65f))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
                     .horizontalScroll(rememberScrollState())
                     .padding(vertical = 8.dp, horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
@@ -976,20 +999,28 @@ private fun GalleryGridTile(
     val context = LocalContext.current
     val tokens = LocalVaTokens.current
     val targetThumbPx = if (gridColumns >= 3) 240 else 320
+    val thumbKey = remember(item.id, item.filePath, item.contentUri, targetThumbPx) {
+        "gal:${item.id}:${targetThumbPx}:${item.filePath.ifBlank { item.contentUri }}"
+    }
     Box(
         modifier = Modifier
             .aspectRatio(1f)
             .clip(gridItemShape)
-            .border(
-                width = if (isSelected) 2.5.dp else 1.dp,
-                color = if (isSelected) tokens.primaryAccent else tokens.borderSubtle,
-                shape = gridItemShape
+            .background(tokens.elevatedSurface)
+            .then(
+                if (isSelected) {
+                    Modifier.border(width = 2.5.dp, color = tokens.primaryAccent, shape = gridItemShape)
+                } else {
+                    Modifier
+                }
             )
             .clickable(onClick = onTileClick)
     ) {
-        val thumbModel = remember(item.filePath, item.contentUri, item.id, targetThumbPx) {
+        val thumbModel = remember(thumbKey) {
             ImageRequest.Builder(context)
                 .data(mediaThumbData(item))
+                .memoryCacheKey(thumbKey)
+                .allowRgb565(true)
                 .size(targetThumbPx)
                 .crossfade(false)
                 .build()
@@ -1067,9 +1098,14 @@ private fun GalleryListItem(
         contentPadding = PaddingValues(10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val listThumb = remember(item.filePath, item.contentUri, item.id) {
+            val listKey = remember(item.id, item.filePath, item.contentUri) {
+                "gallist:${item.id}:${item.filePath.ifBlank { item.contentUri }}"
+            }
+            val listThumb = remember(listKey) {
                 ImageRequest.Builder(context)
                     .data(mediaThumbData(item))
+                    .memoryCacheKey(listKey)
+                    .allowRgb565(true)
                     .size(200)
                     .crossfade(false)
                     .build()

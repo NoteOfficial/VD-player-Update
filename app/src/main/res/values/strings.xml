@@ -719,4 +719,8 @@
     <string name="set_open_theme_studio">Open Theme Studio</string>
     <string name="gallery_device_item_note">Device media is managed via Android Gallery. Copy to an album or move a copy to Vault.</string>
     <string name="api_http_blocked_hint">Cleartext HTTP endpoint detected. Enable Allow HTTP in Network Settings or use https://.</string>
+    <string name="analysis_stage_validating">Validating link…</string>
+    <string name="analysis_stage_connecting">Connecting to server…</string>
+    <string name="analysis_stage_extracting">Extracting media options…</string>
+    <string name="analysis_batch_progress">Analyzing %1$d / %2$d…</string>
 </resources>

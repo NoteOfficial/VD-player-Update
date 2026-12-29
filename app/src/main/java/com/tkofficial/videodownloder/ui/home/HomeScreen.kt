@@ -69,7 +69,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -117,9 +116,9 @@ import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.models.MediaFormatOption
 import com.tkofficial.videodownloder.models.UiState
 import com.tkofficial.videodownloder.ui.components.LiquidWaveFillLoader
-import com.tkofficial.videodownloder.ui.components.MorphingBlobLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
+import com.tkofficial.videodownloder.ui.components.WaveLineAnalysisLoader
 import com.tkofficial.videodownloder.ui.components.VaIconButton
 import com.tkofficial.videodownloder.ui.components.VaLogoEmblem
 import com.tkofficial.videodownloder.ui.components.VaOutlinedButton
@@ -555,6 +554,9 @@ private fun HomeSmartDownloaderSection(
     val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
     val batchMode by viewModel.batchMode.collectAsStateWithLifecycle()
     val analysisState by viewModel.analysisState.collectAsStateWithLifecycle()
+    val analysisProgress by viewModel.analysisProgress.collectAsStateWithLifecycle()
+    val analysisStatusText by viewModel.analysisStatusText.collectAsStateWithLifecycle()
+    val isBatchProcessing by viewModel.isBatchProcessing.collectAsStateWithLifecycle()
 
     VaCard(highlighted = true) {
         Row(
@@ -640,7 +642,7 @@ private fun HomeSmartDownloaderSection(
         VaPrimaryButton(
             text = if (batchMode) stringResource(R.string.btn_process_batch) else stringResource(R.string.btn_process_link),
             icon = Icons.Rounded.Download,
-            enabled = urlInput.isNotBlank() && analysisState !is UiState.Loading,
+            enabled = urlInput.isNotBlank() && analysisState !is UiState.Loading && !isBatchProcessing,
             onClick = {
                 if (batchMode) viewModel.processBatchUrls() else viewModel.analyzeSingleLink()
             },
@@ -657,18 +659,11 @@ private fun HomeSmartDownloaderSection(
                 ) { st ->
                     when (st) {
                         UiState.Loading -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            WaveLineAnalysisLoader(
+                                progress = analysisProgress,
+                                statusText = analysisStatusText ?: stringResource(R.string.analyzing_link),
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                            ) {
-                                MorphingBlobLoader(size = 56.dp)
-                                Text(
-                                    stringResource(R.string.analyzing_link),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
+                            )
                         }
                         is UiState.Error -> {
                             VaCard(

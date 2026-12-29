@@ -34,6 +34,7 @@ class MediaLibraryRepository(
     ): List<DeviceMediaItem> = withContext(Dispatchers.IO) {
         val result = linkedMapOf<String, DeviceMediaItem>()
         val seenPaths = hashSetOf<String>()
+        val seenUris = hashSetOf<String>()
 
         // 1. Videos downloaded by VD Player (zero permission needed)
         val downloaded = galleryDao.getAllActiveOnce().filter { it.mediaType == "VIDEO" }
@@ -42,6 +43,7 @@ class MediaLibraryRepository(
             if (file.exists()) {
                 val uriStr = Uri.fromFile(file).toString()
                 seenPaths.add(file.absolutePath)
+                if (entity.contentUri.isNotBlank()) seenUris.add(entity.contentUri)
                 result[uriStr] = DeviceMediaItem(
                     id = "dl_${entity.id}",
                     uriString = uriStr,
@@ -110,6 +112,7 @@ class MediaLibraryRepository(
 
                         val contentUri = ContentUris.withAppendedId(collection, msId)
                         val uriStr = contentUri.toString()
+                        if (seenUris.contains(uriStr)) continue
                         val displayName = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
                         val title = (if (titleCol >= 0) cursor.getString(titleCol) else null)
                             ?.takeIf { it.isNotBlank() }
@@ -581,6 +584,7 @@ class MediaLibraryRepository(
         pickedAudioUris: Set<String>
     ): List<DeviceMediaItem> = withContext(Dispatchers.IO) {
         val result = linkedMapOf<String, DeviceMediaItem>()
+        val seenAudioUris = hashSetOf<String>()
 
         // 1. Audio downloaded by VD Player
         val downloaded = galleryDao.getAllActiveOnce().filter { it.mediaType == "AUDIO" }
@@ -588,6 +592,7 @@ class MediaLibraryRepository(
             val file = File(entity.filePath)
             if (file.exists()) {
                 val uriStr = Uri.fromFile(file).toString()
+                if (entity.contentUri.isNotBlank()) seenAudioUris.add(entity.contentUri)
                 result[uriStr] = DeviceMediaItem(
                     id = "dl_aud_${entity.id}",
                     uriString = uriStr,
@@ -651,6 +656,7 @@ class MediaLibraryRepository(
                         val id = cursor.getLong(idCol)
                         val contentUri = ContentUris.withAppendedId(collection, id)
                         val uriStr = contentUri.toString()
+                        if (seenAudioUris.contains(uriStr)) continue
                         val albumId = cursor.getLong(albumIdCol)
                         val artUri = if (albumId > 0L) {
                             ContentUris.withAppendedId(

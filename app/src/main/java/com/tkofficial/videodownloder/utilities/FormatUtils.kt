@@ -72,6 +72,34 @@ object FormatUtils {
         }
     }
 
+    /** Normalizes a URL for duplicate detection (strips fragments, trailing slashes, and common tracking params). */
+    fun normalizeComparableUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return ""
+        return try {
+            val withoutFragment = trimmed.substringBefore('#')
+            val uri = URI(withoutFragment)
+            val scheme = uri.scheme?.lowercase(Locale.US) ?: return withoutFragment.trimEnd('/')
+            val host = uri.host?.lowercase(Locale.US)?.removePrefix("www.") ?: return withoutFragment.trimEnd('/')
+            val port = if (uri.port != -1 && uri.port != 80 && uri.port != 443) ":${uri.port}" else ""
+            val path = (uri.rawPath ?: "").trimEnd('/')
+            val trackingKeys = setOf("fbclid", "gclid", "igsh", "igshid", "_r", "_t", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "ref", "si")
+            val filteredQuery = uri.rawQuery
+                ?.split('&')
+                ?.filter { pair ->
+                    val k = pair.substringBefore('=').lowercase(Locale.US)
+                    k.isNotBlank() && k !in trackingKeys
+                }
+                ?.sorted()
+                ?.joinToString("&")
+                .orEmpty()
+            val queryPart = if (filteredQuery.isNotBlank()) "?$filteredQuery" else ""
+            "$scheme://$host$port$path$queryPart"
+        } catch (_: Exception) {
+            trimmed.substringBefore('#').trimEnd('/').lowercase(Locale.US)
+        }
+    }
+
     fun sanitizeFileName(rawName: String, fallbackExt: String = "bin"): String {
         val cleaned = rawName
             .replace("..", "_")

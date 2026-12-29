@@ -12,6 +12,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -642,3 +644,198 @@ private fun appendScallopedRing(
     }
     path.close()
 }
+
+/**
+ * 5. Dual-Engine Wave Line Analysis Loader
+ * Features an animated scalloped emblem on the left edge, a continuously rippling dual sine wave
+ * progress line in the middle, and a crisp live percentage badge on the right.
+ */
+@Composable
+fun WaveLineAnalysisLoader(
+    progress: Float,
+    statusText: String,
+    modifier: Modifier = Modifier,
+    primaryColor: Color = LocalVaTokens.current.primaryAccent,
+    secondaryColor: Color = LocalVaTokens.current.secondaryAccent,
+    tertiaryColor: Color = LocalVaTokens.current.tertiaryAccent,
+    trackColor: Color = LocalVaTokens.current.elevatedSurface
+) {
+    val tokens = LocalVaTokens.current
+    val reduceMotion = tokens.reduceMotion
+    val clamped = progress.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 280, easing = FastOutSlowInEasing),
+        label = "wave_line_progress"
+    )
+    val wavePhase = if (reduceMotion) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "wave_line_analysis_loader")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "wave_line_phase"
+        )
+        value
+    }
+
+    val pct = (animatedProgress * 100f).roundToInt().coerceIn(0, 100)
+    val frontPath = remember { Path() }
+    val backPath = remember { Path() }
+    val trackPath = remember { Path() }
+
+    androidx.compose.foundation.layout.Row(
+        modifier = modifier
+            .background(
+                color = trackColor.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(16.dp)
+            )
+            .border(
+                width = 1.dp,
+                color = primaryColor.copy(alpha = 0.28f),
+                shape = RoundedCornerShape(16.dp)
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Left edge animated logo emblem (dual pulsing ring + rotating starburst)
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp)) {
+            ScallopedStarburstLoader(
+                size = 42.dp,
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor,
+                tertiaryColor = tertiaryColor
+            )
+        }
+
+        androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(start = 10.dp))
+
+        // Center: Status label + continuous rippling horizontal wave line progress bar
+        androidx.compose.foundation.layout.Column(modifier = Modifier.weight(1f)) {
+            androidx.compose.foundation.layout.Row(
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(start = 8.dp))
+                Box(
+                    modifier = Modifier
+                        .background(
+                            brush = Brush.horizontalGradient(listOf(primaryColor, secondaryColor)),
+                            shape = RoundedCornerShape(50)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "$pct%",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 11.sp
+                        ),
+                        color = Color.White
+                    )
+                }
+            }
+
+            androidx.compose.foundation.layout.Spacer(modifier = Modifier.padding(top = 6.dp))
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp)
+                    .height(22.dp)
+            ) {
+                val w = this.size.width
+                val h = this.size.height
+                val midY = h / 2f
+                val amp = h * 0.28f
+                val steps = 48
+                val fillX = (w * animatedProgress.coerceAtLeast(0.06f)).coerceIn(0f, w)
+
+                // Background undulating guide wave
+                trackPath.reset()
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val x = w * t
+                    val y = midY + sin(t * 6f * PI.toFloat() - wavePhase * 0.8f) * (amp * 0.55f)
+                    if (i == 0) trackPath.moveTo(x, y) else trackPath.lineTo(x, y)
+                }
+                drawPath(
+                    path = trackPath,
+                    color = primaryColor.copy(alpha = 0.22f),
+                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // Secondary soft rippling wave across filled progress
+                backPath.reset()
+                val fillSteps = (steps * (fillX / w).coerceAtLeast(0.08f)).toInt().coerceAtLeast(8)
+                for (i in 0..fillSteps) {
+                    val t = i.toFloat() / fillSteps
+                    val x = fillX * t
+                    val normX = if (w > 0f) x / w else 0f
+                    val y = midY + sin(normX * 6.5f * PI.toFloat() - wavePhase * 1.4f + 1.4f) * (amp * 0.82f)
+                    if (i == 0) backPath.moveTo(x, y) else backPath.lineTo(x, y)
+                }
+                drawPath(
+                    path = backPath,
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(secondaryColor.copy(alpha = 0.5f), tertiaryColor.copy(alpha = 0.45f)),
+                        startX = 0f,
+                        endX = fillX.coerceAtLeast(1f)
+                    ),
+                    style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // Primary bright rippling wave across filled progress
+                frontPath.reset()
+                var headY = midY
+                for (i in 0..fillSteps) {
+                    val t = i.toFloat() / fillSteps
+                    val x = fillX * t
+                    val normX = if (w > 0f) x / w else 0f
+                    val y = midY + sin(normX * 6.5f * PI.toFloat() - wavePhase * 1.8f) * amp
+                    if (i == 0) frontPath.moveTo(x, y) else frontPath.lineTo(x, y)
+                    if (i == fillSteps) headY = y
+                }
+                drawPath(
+                    path = frontPath,
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(primaryColor, secondaryColor, tertiaryColor),
+                        startX = 0f,
+                        endX = fillX.coerceAtLeast(1f)
+                    ),
+                    style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // Glowing wave crest head dot at progress tip
+                drawCircle(
+                    color = primaryColor.copy(alpha = 0.32f),
+                    radius = 7.dp.toPx(),
+                    center = Offset(fillX, headY)
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = 3.6.dp.toPx(),
+                    center = Offset(fillX, headY)
+                )
+                drawCircle(
+                    color = secondaryColor,
+                    radius = 2.dp.toPx(),
+                    center = Offset(fillX, headY)
+                )
+            }
+        }
+    }
+}
+

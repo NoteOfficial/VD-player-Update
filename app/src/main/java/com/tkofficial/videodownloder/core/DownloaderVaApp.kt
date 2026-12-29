@@ -217,15 +217,16 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
-        val mediaDecodeDispatcher = Dispatchers.IO.limitedParallelism(4)
+        val fetcherDispatcher = Dispatchers.IO.limitedParallelism(6)
+        val decoderDispatcher = Dispatchers.Default.limitedParallelism(3)
         return ImageLoader.Builder(this)
-            .fetcherDispatcher(mediaDecodeDispatcher)
-            .decoderDispatcher(mediaDecodeDispatcher)
+            .fetcherDispatcher(fetcherDispatcher)
+            .decoderDispatcher(decoderDispatcher)
             .bitmapFactoryMaxParallelism(4)
             .allowRgb565(true)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.25)
+                    .maxSizePercent(0.30)
                     .build()
             }
             .diskCache {

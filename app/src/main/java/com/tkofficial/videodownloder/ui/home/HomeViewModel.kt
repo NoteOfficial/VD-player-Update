@@ -20,6 +20,8 @@ import com.tkofficial.videodownloder.network.ApiConfigManager
 import com.tkofficial.videodownloder.network.CustomApiConfig
 import com.tkofficial.videodownloder.utilities.FormatUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -140,6 +142,18 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _analysisState = MutableStateFlow<UiState<AnalyzedMedia>>(UiState.Idle)
     val analysisState: StateFlow<UiState<AnalyzedMedia>> = _analysisState.asStateFlow()
 
+    private val _analysisProgress = MutableStateFlow(0f)
+    val analysisProgress: StateFlow<Float> = _analysisProgress.asStateFlow()
+
+    private val _analysisStatusText = MutableStateFlow<String?>(null)
+    val analysisStatusText: StateFlow<String?> = _analysisStatusText.asStateFlow()
+
+    private val _isBatchProcessing = MutableStateFlow(false)
+    val isBatchProcessing: StateFlow<Boolean> = _isBatchProcessing.asStateFlow()
+
+    private var analyzeJob: Job? = null
+    private var batchJob: Job? = null
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -182,7 +196,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearAnalysis() {
+        analyzeJob?.cancel()
         _urlInput.value = ""
+        _analysisProgress.value = 0f
+        _analysisStatusText.value = null
         _analysisState.value = UiState.Idle
     }
 
@@ -251,33 +268,68 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val target = (customUrl ?: _urlInput.value).trim()
         if (customUrl != null) _urlInput.value = target
         if (target.isBlank()) return
+        if (batchJob?.isActive == true) return
 
-        viewModelScope.launch {
+        analyzeJob?.cancel()
+        analyzeJob = viewModelScope.launch {
+            _analysisProgress.value = 0.08f
+            _analysisStatusText.value = locString(R.string.analysis_stage_validating)
             _analysisState.value = UiState.Loading
+
             val s = prefsRepo.settingsFlow.first()
+            _analysisProgress.value = 0.26f
+            _analysisStatusText.value = locString(R.string.analysis_stage_connecting)
+
             val candidates = buildEndpointCandidates(s, target)
             val apiKey = candidates.firstOrNull()?.second ?: resolveEffectiveApiKey(s)
             val endpoint = candidates.firstOrNull()?.first ?: s.customExtractorEndpoint.ifBlank {
                 if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
             }
-            val result = linkAnalyzer.analyze(
-                rawUrl = target,
-                allowHttp = s.allowCleartextHttp,
-                timeoutSeconds = s.requestTimeoutSeconds,
-                customEndpoint = endpoint,
-                decryptedApiKey = apiKey,
-                secondaryEndpoint = s.secondaryExtractorEndpoint,
-                backupEndpoint = s.backupExtractorEndpoint,
-                apiVersion = s.apiVersion,
-                connectTimeoutSeconds = s.connectTimeoutSeconds,
-                retryLimit = s.retryLimit,
-                apiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured()),
-                endpointCandidates = candidates
-            )
+
+            _analysisProgress.value = 0.42f
+            _analysisStatusText.value = locString(R.string.analysis_stage_extracting)
+
+            // Smooth progressive tick while waiting on network so user always sees real live motion & %
+            val tickerJob = launch {
+                var p = 0.42f
+                while (p < 0.88f) {
+                    delay(280L)
+                    p = (p + 0.045f).coerceAtMost(0.88f)
+                    _analysisProgress.value = p
+                }
+            }
+
+            val result = try {
+                linkAnalyzer.analyze(
+                    rawUrl = target,
+                    allowHttp = s.allowCleartextHttp,
+                    timeoutSeconds = s.requestTimeoutSeconds,
+                    customEndpoint = endpoint,
+                    decryptedApiKey = apiKey,
+                    secondaryEndpoint = s.secondaryExtractorEndpoint,
+                    backupEndpoint = s.backupExtractorEndpoint,
+                    apiVersion = s.apiVersion,
+                    connectTimeoutSeconds = s.connectTimeoutSeconds,
+                    retryLimit = s.retryLimit,
+                    apiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured()),
+                    endpointCandidates = candidates
+                )
+            } finally {
+                tickerJob.cancel()
+            }
+
             val failMsg = locString(R.string.msg_failed_analyze)
-            _analysisState.value = result.fold(
-                onSuccess = { UiState.Success(it) },
-                onFailure = { UiState.Error(ApiConfigManager.maskSecretsInText(it.localizedMessage ?: failMsg)) }
+            result.fold(
+                onSuccess = {
+                    _analysisProgress.value = 1f
+                    _analysisStatusText.value = null
+                    _analysisState.value = UiState.Success(it)
+                },
+                onFailure = {
+                    _analysisProgress.value = 0f
+                    _analysisStatusText.value = null
+                    _analysisState.value = UiState.Error(ApiConfigManager.maskSecretsInText(it.localizedMessage ?: failMsg))
+                }
             )
         }
     }
@@ -287,6 +339,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val res = downloadEngine.enqueueMedia(analyzed, option, priority = 0, scheduledDelayMinutes = scheduleMinutes)
             res.onSuccess {
                 _analysisState.value = UiState.Idle
+                _analysisProgress.value = 0f
+                _analysisStatusText.value = null
                 _urlInput.value = ""
                 _selectedTab.value = if (scheduleMinutes > 0) DownloadManagerTab.QUEUE else DownloadManagerTab.ACTIVE
                 _statusMessage.value = if (scheduleMinutes > 0) {
@@ -301,58 +355,101 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun processBatchUrls() {
+        if (batchJob?.isActive == true) return
         val lines = _urlInput.value
             .lines()
             .map { it.trim() }
             .filter { it.isNotBlank() }
-            .distinct()
+            .distinctBy { FormatUtils.normalizeComparableUrl(it).ifBlank { it } }
 
         if (lines.isEmpty()) {
             _statusMessage.value = locStringSync(R.string.msg_batch_enter_url)
             return
         }
 
-        viewModelScope.launch {
-            val s = prefsRepo.settingsFlow.first()
+        batchJob = viewModelScope.launch {
+            _isBatchProcessing.value = true
+            _analysisProgress.value = 0.05f
+            _analysisStatusText.value = locString(R.string.analysis_batch_progress, 1, lines.size)
+            _analysisState.value = UiState.Loading
+
             var queuedCount = 0
             var failedCount = 0
 
-            for (line in lines) {
-                if (!FormatUtils.isValidDownloadUrl(line, s.allowCleartextHttp)) {
-                    failedCount++
-                    continue
-                }
-                val candidates = buildEndpointCandidates(s, line)
-                val apiKey = candidates.firstOrNull()?.second ?: resolveEffectiveApiKey(s)
-                val endpoint = candidates.firstOrNull()?.first ?: s.customExtractorEndpoint.ifBlank {
-                    if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
-                }
-                val effectiveApiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured())
-                val analyzed = linkAnalyzer.analyze(
-                    rawUrl = line,
-                    allowHttp = s.allowCleartextHttp,
-                    timeoutSeconds = s.requestTimeoutSeconds,
-                    customEndpoint = endpoint,
-                    decryptedApiKey = apiKey,
-                    secondaryEndpoint = s.secondaryExtractorEndpoint,
-                    backupEndpoint = s.backupExtractorEndpoint,
-                    apiVersion = s.apiVersion,
-                    connectTimeoutSeconds = s.connectTimeoutSeconds,
-                    retryLimit = s.retryLimit,
-                    apiEnabled = effectiveApiEnabled,
-                    endpointCandidates = candidates
-                ).getOrNull()
-
-                if (analyzed != null && analyzed.options.isNotEmpty()) {
-                    val res = downloadEngine.enqueueMedia(analyzed, analyzed.options.first())
-                    if (res.isSuccess) queuedCount++ else failedCount++
+            try {
+                val s = prefsRepo.settingsFlow.first()
+                val existingUrls = if (s.duplicateCheckEnabled) {
+                    downloadDao.getExistingActiveOrCompleted()
+                        .flatMap { listOf(FormatUtils.normalizeComparableUrl(it.url), FormatUtils.normalizeComparableUrl(it.resolvedUrl)) }
+                        .filter { it.isNotBlank() }
+                        .toMutableSet()
                 } else {
-                    failedCount++
+                    mutableSetOf()
                 }
+
+                for ((index, line) in lines.withIndex()) {
+                    _analysisStatusText.value = locString(R.string.analysis_batch_progress, index + 1, lines.size)
+                    _analysisProgress.value = ((index.toFloat() + 0.15f) / lines.size.toFloat()).coerceIn(0.05f, 0.96f)
+
+                    if (!FormatUtils.isValidDownloadUrl(line, s.allowCleartextHttp)) {
+                        failedCount++
+                        _analysisProgress.value = ((index + 1).toFloat() / lines.size.toFloat()).coerceIn(0f, 1f)
+                        continue
+                    }
+
+                    val normLine = FormatUtils.normalizeComparableUrl(line)
+                    if (s.duplicateCheckEnabled && normLine.isNotBlank() && existingUrls.contains(normLine)) {
+                        failedCount++
+                        _analysisProgress.value = ((index + 1).toFloat() / lines.size.toFloat()).coerceIn(0f, 1f)
+                        continue
+                    }
+
+                    val candidates = buildEndpointCandidates(s, line)
+                    val apiKey = candidates.firstOrNull()?.second ?: resolveEffectiveApiKey(s)
+                    val endpoint = candidates.firstOrNull()?.first ?: s.customExtractorEndpoint.ifBlank {
+                        if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
+                    }
+                    val effectiveApiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured())
+                    val analyzed = linkAnalyzer.analyze(
+                        rawUrl = line,
+                        allowHttp = s.allowCleartextHttp,
+                        timeoutSeconds = s.requestTimeoutSeconds,
+                        customEndpoint = endpoint,
+                        decryptedApiKey = apiKey,
+                        secondaryEndpoint = s.secondaryExtractorEndpoint,
+                        backupEndpoint = s.backupExtractorEndpoint,
+                        apiVersion = s.apiVersion,
+                        connectTimeoutSeconds = s.connectTimeoutSeconds,
+                        retryLimit = s.retryLimit,
+                        apiEnabled = effectiveApiEnabled,
+                        endpointCandidates = candidates
+                    ).getOrNull()
+
+                    if (analyzed != null && analyzed.options.isNotEmpty()) {
+                        val firstOpt = analyzed.options.first()
+                        val res = downloadEngine.enqueueMedia(analyzed, firstOpt)
+                        if (res.isSuccess) {
+                            queuedCount++
+                            if (normLine.isNotBlank()) existingUrls.add(normLine)
+                            val normRes = FormatUtils.normalizeComparableUrl(firstOpt.downloadUrl)
+                            if (normRes.isNotBlank()) existingUrls.add(normRes)
+                        } else {
+                            failedCount++
+                        }
+                    } else {
+                        failedCount++
+                    }
+                    _analysisProgress.value = ((index + 1).toFloat() / lines.size.toFloat()).coerceIn(0f, 1f)
+                }
+            } finally {
+                _isBatchProcessing.value = false
+                _analysisProgress.value = 0f
+                _analysisStatusText.value = null
+                _analysisState.value = UiState.Idle
             }
 
             _urlInput.value = ""
-            _selectedTab.value = DownloadManagerTab.ACTIVE
+            _selectedTab.value = if (queuedCount > 0) DownloadManagerTab.ACTIVE else _selectedTab.value
             _statusMessage.value = locString(R.string.msg_batch_processed, queuedCount, failedCount)
         }
     }

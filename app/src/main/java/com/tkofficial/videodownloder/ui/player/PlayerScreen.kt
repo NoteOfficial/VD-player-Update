@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -664,6 +665,9 @@ private fun VideoLibraryPane(
 ) {
     val tokens = LocalVaTokens.current
     var selectedFolderName by remember(selectedTab) { mutableStateOf<String?>(null) }
+    val videoListState = rememberLazyListState()
+    val videoFoldersListState = rememberLazyListState()
+    val folderVideosListState = rememberLazyListState()
 
     BackHandler(enabled = selectedTab == VideoSubTab.FOLDERS && selectedFolderName != null) {
         selectedFolderName = null
@@ -794,7 +798,7 @@ private fun VideoLibraryPane(
                             )
                         }
                     } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyColumn(state = videoFoldersListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(folderEntries, key = { it.first }, contentType = { "video_folder" }) { (folderTitle, itemsInFolder) ->
                                 VaFolderCard(
                                     title = folderTitle,
@@ -827,7 +831,7 @@ private fun VideoLibraryPane(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LazyColumn(state = folderVideosListState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(folderVideos, key = { it.id }, contentType = { "video_item" }) { item ->
                                 VideoListItemCard(
                                     item = item,
@@ -861,7 +865,7 @@ private fun VideoLibraryPane(
                 )
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(state = videoListState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filteredVideos, key = { it.id }, contentType = { "video_item" }) { item ->
                     VideoListItemCard(
                         item = item,
@@ -886,9 +890,12 @@ private fun VideoListItemCard(
     val tokens = LocalVaTokens.current
     val context = LocalContext.current
     val thumbShape = remember { RoundedCornerShape(10.dp) }
-    val thumbReq = remember(item.uriString, item.id) {
+    val thumbKey = remember(item.id, item.uriString) { "vthumb:${item.id}:${item.uriString}" }
+    val thumbReq = remember(thumbKey) {
         ImageRequest.Builder(context)
             .data(FastMediaThumb(uriString = item.uriString, isVideo = true))
+            .memoryCacheKey(thumbKey)
+            .allowRgb565(true)
             .size(264, 168)
             .crossfade(false)
             .build()
@@ -960,6 +967,9 @@ private fun MusicLibraryPane(
     val currentPlayingUri by currentPlayingUriFlow.collectAsStateWithLifecycle()
     val isGroupedTab = selectedTab in setOf(MusicSubTab.ALBUMS, MusicSubTab.ARTISTS, MusicSubTab.FOLDERS)
     var selectedGroupKey by remember(selectedTab) { mutableStateOf<String?>(null) }
+    val musicListState = rememberLazyListState()
+    val musicGroupsListState = rememberLazyListState()
+    val musicGroupTracksListState = rememberLazyListState()
 
     BackHandler(enabled = isGroupedTab && selectedGroupKey != null) {
         selectedGroupKey = null
@@ -1072,7 +1082,7 @@ private fun MusicLibraryPane(
                             Text(stringResource(R.string.player_no_songs), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyColumn(state = musicGroupsListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(groupedEntries, key = { it.first }, contentType = { "music_group" }) { (groupTitle, tracks) ->
                                 VaFolderCard(
                                     title = groupTitle,
@@ -1105,7 +1115,7 @@ private fun MusicLibraryPane(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyColumn(state = musicGroupTracksListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             itemsIndexed(groupTracks, key = { _, item -> item.id }, contentType = { _, _ -> "music_track" }) { index, song ->
                                 MusicTrackCard(
                                     song = song,
@@ -1137,7 +1147,7 @@ private fun MusicLibraryPane(
                 Text(stringResource(R.string.player_no_songs), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(state = musicListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(filteredSongs, key = { _, item -> item.id }, contentType = { _, _ -> "music_track" }) { index, song ->
                     MusicTrackCard(
                         song = song,
@@ -1182,7 +1192,10 @@ private fun MusicTrackCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = tokens.iconTint)
-                val artReq = remember(song.uriString, song.albumArtUri) {
+                val artKey = remember(song.uriString, song.albumArtUri) {
+                    "mart:${song.uriString}:${song.albumArtUri.orEmpty()}"
+                }
+                val artReq = remember(artKey) {
                     ImageRequest.Builder(context)
                         .data(
                             FastMediaThumb(
@@ -1192,6 +1205,8 @@ private fun MusicTrackCard(
                                 fallbackArtUri = song.albumArtUri
                             )
                         )
+                        .memoryCacheKey(artKey)
+                        .allowRgb565(true)
                         .size(160)
                         .crossfade(false)
                         .build()

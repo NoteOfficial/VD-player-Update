@@ -81,8 +81,13 @@ class FastMediaThumbFetcher(
             }
         }
 
+        private val sha1DigestLocal: ThreadLocal<MessageDigest> = ThreadLocal.withInitial {
+            MessageDigest.getInstance("SHA-1")
+        }
+
         private fun cacheFileName(key: String, hasAlpha: Boolean = false): String {
-            val md = MessageDigest.getInstance("SHA-1")
+            val md = sha1DigestLocal.get() ?: MessageDigest.getInstance("SHA-1")
+            md.reset()
             val digest = md.digest(key.toByteArray(Charsets.UTF_8))
             val hex = StringBuilder(digest.size * 2)
             for (b in digest) {
@@ -295,6 +300,7 @@ class FastMediaThumbFetcher(
                 val src = android.graphics.ImageDecoder.createSource(file)
                 android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
                     decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.memorySizePolicy = android.graphics.ImageDecoder.MEMORY_POLICY_LOW_RAM
                     val target = computeTargetSize(info.size.width, info.size.height, reqW, reqH)
                     decoder.setTargetSize(target.first, target.second)
                 }
@@ -324,6 +330,7 @@ class FastMediaThumbFetcher(
                 val src = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
                 android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
                     decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.memorySizePolicy = android.graphics.ImageDecoder.MEMORY_POLICY_LOW_RAM
                     val target = computeTargetSize(info.size.width, info.size.height, reqW, reqH)
                     decoder.setTargetSize(target.first, target.second)
                 }

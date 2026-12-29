@@ -68,4 +68,31 @@ class FormatUtilsUnitTest {
         assertNotEquals(f1.absolutePath, f2.absolutePath)
         assertEquals("clip (1).mp4", f2.name)
     }
+
+    @Test
+    fun `normalizeComparableUrl strips fragments trailing slashes www and tracking params`() {
+        val canonical = FormatUtils.normalizeComparableUrl(
+            "https://www.facebook.com/share/r/12345/?fbclid=abc123&utm_source=copy&utm_medium=share#top"
+        )
+        val plain = FormatUtils.normalizeComparableUrl(
+            "https://facebook.com/share/r/12345"
+        )
+        assertEquals(plain, canonical)
+
+        val tiktokA = FormatUtils.normalizeComparableUrl(
+            "https://www.tiktok.com/@user/video/999/?_r=1&_t=ZS-99&si=xyz"
+        )
+        val tiktokB = FormatUtils.normalizeComparableUrl(
+            "https://tiktok.com/@user/video/999"
+        )
+        assertEquals(tiktokB, tiktokA)
+
+        val instaA = FormatUtils.normalizeComparableUrl(
+            "https://www.instagram.com/reel/ABC/?igsh=hello&ref=web/"
+        )
+        val instaB = FormatUtils.normalizeComparableUrl(
+            "https://instagram.com/reel/ABC"
+        )
+        assertEquals(instaB, instaA)
+    }
 }

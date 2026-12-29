@@ -696,4 +696,8 @@
     <string name="set_open_theme_studio">فتح استوديو السمات</string>
     <string name="gallery_device_item_note">يمكن نسخ وسائط الجهاز إلى ألبوم أو نقل نسخة مشفرة إلى الخزنة.</string>
     <string name="api_http_blocked_hint">تم اكتشاف رابط HTTP غير مشفر. فعّل خيار HTTP في إعدادات الشبكة أو استخدم https://.</string>
+    <string name="analysis_stage_validating">جارٍ التحقق من الرابط…</string>
+    <string name="analysis_stage_connecting">جارٍ الاتصال بالخادم…</string>
+    <string name="analysis_stage_extracting">جارٍ استخراج تفاصيل الوسائط…</string>
+    <string name="analysis_batch_progress">جارٍ التحليل %1$d / %2$d…</string>
 </resources>
