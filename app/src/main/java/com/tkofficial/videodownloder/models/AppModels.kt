@@ -220,3 +220,31 @@ data class ThemeConfig(
     val navStyle: String = NavStyle.PILL.name,
     val iconStyle: String = IconStyle.ROUNDED.name
 )
+
+@Serializable
+enum class ApiPlatformSlot(@StringRes val labelRes: Int) {
+    ALL_IN_ONE(R.string.api_slot_all_in_one),
+    TIKTOK(R.string.api_slot_tiktok),
+    YOUTUBE(R.string.api_slot_youtube),
+    INSTAGRAM(R.string.api_slot_instagram),
+    FACEBOOK(R.string.api_slot_facebook),
+    SNAPCHAT(R.string.api_slot_snapchat)
+}
+
+@Serializable
+enum class PlatformApiCheckStatus {
+    UNKNOWN,
+    CONNECTED,
+    FAILED
+}
+
+@Serializable
+data class PlatformApiEntry(
+    val slot: String = ApiPlatformSlot.ALL_IN_ONE.name,
+    val enabled: Boolean = false,
+    val endpoint: String = "",
+    val encryptedApiKey: String = "",
+    val checkStatus: String = PlatformApiCheckStatus.UNKNOWN.name,
+    val lastCheckedAtMs: Long = 0L
+)
+

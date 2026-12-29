@@ -434,4 +434,162 @@ class LinkAnalyzerUnitTest {
         assertEquals("audio/mpeg", media.options[2].mimeType)
         assertEquals("original sound - Nova Ai", media.options[2].label)
     }
+
+    @Test
+    fun `analyze retries via platform route and expands short share url after transient rate limit`() = runTest {
+        val seenUrls = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val urlStr = req.url.toString()
+                seenUrls += urlStr
+                when {
+                    req.url.host == "vt.tiktok.com" -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(301)
+                        .message("Moved Permanently")
+                        .header("Location", "https://www.tiktok.com/@creator/video/123456?_r=1&_t=abc")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                    req.url.encodedPath == "/" -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "application/json")
+                        .body("""{"ok":false,"error":"Video fetch fail hua ya sabhi free endpoints par rate-limit aa gaya hai."}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                    req.url.encodedPath == "/tiktok" -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "application/json")
+                        .body("""{"ok":true,"platform":"tiktok","title":"Recovered Clip","nowatermark":"https://all-downloader-by.synaxbots.workers.dev/proxy?media=ok"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                    else -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(404)
+                        .message("Not Found")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+            })
+            .build()
+
+        val testAnalyzer = LinkAnalyzer(client)
+        val result = testAnalyzer.analyze(
+            rawUrl = "https://vt.tiktok.com/ZStrjWu86/",
+            allowHttp = false,
+            timeoutSeconds = 15,
+            customEndpoint = "https://all-downloader-by.synaxbots.workers.dev/",
+            decryptedApiKey = "test-api-key",
+            retryLimit = 1,
+            apiEnabled = true
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals("Recovered Clip", result.getOrThrow().title)
+        assertTrue(seenUrls.any { it.contains("/tiktok?") && it.contains("www.tiktok.com%2F%40creator%2Fvideo%2F123456") })
+    }
+
+    @Test
+    fun `analyze prioritizes dedicated platform slot candidate before ALL_IN_ONE fallback`() = runTest {
+        val callLog = mutableListOf<Pair<String, String>>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                callLog += req.url.host to (req.header("X-API-Key") ?: req.url.queryParameter("api_key").orEmpty())
+                when (req.url.host) {
+                    "yt-slot.example.com" -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(503)
+                        .message("Service Unavailable")
+                        .body("""{"error":"overloaded"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                    "all-slot.example.com" -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "application/json")
+                        .body("""{"ok":true,"title":"Fallback Video","mediaUrl":"https://cdn.example.com/fb.mp4"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                    else -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(404)
+                        .message("Not Found")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+            })
+            .build()
+
+        val testAnalyzer = LinkAnalyzer(client)
+        val result = testAnalyzer.analyze(
+            rawUrl = "https://youtu.be/sample123",
+            allowHttp = false,
+            timeoutSeconds = 15,
+            customEndpoint = "",
+            decryptedApiKey = "",
+            endpointCandidates = listOf(
+                "https://yt-slot.example.com/" to "yt-key-111",
+                "https://all-slot.example.com/" to "all-key-222"
+            ),
+            retryLimit = 0,
+            apiEnabled = true
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals("Fallback Video", result.getOrThrow().title)
+        assertEquals("yt-slot.example.com", callLog.first().first)
+        assertEquals("yt-key-111", callLog.first().second)
+        assertTrue(callLog.any { it.first == "all-slot.example.com" && it.second == "all-key-222" })
+    }
+
+    @Test
+    fun `analyze masks secret keys when returning API error message`() = runTest {
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                if (req.url.host == "err.example.com") {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(401)
+                        .message("Unauthorized")
+                        .body("""{"error":"Rejected api_key=sk_test_secret_99999"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", "text/html")
+                        .body("<html></html>".toResponseBody("text/html".toMediaType()))
+                        .build()
+                }
+            })
+            .build()
+
+        val testAnalyzer = LinkAnalyzer(client)
+        val result = testAnalyzer.analyze(
+            rawUrl = "https://share.example.com/item",
+            allowHttp = false,
+            timeoutSeconds = 15,
+            customEndpoint = "https://err.example.com/",
+            decryptedApiKey = "sk_test_secret_99999",
+            retryLimit = 0,
+            apiEnabled = true
+        )
+
+        assertTrue(result.isFailure)
+        val msg = result.exceptionOrNull()?.message.orEmpty()
+        assertFalse(msg.contains("sk_test_secret_99999"))
+    }
 }

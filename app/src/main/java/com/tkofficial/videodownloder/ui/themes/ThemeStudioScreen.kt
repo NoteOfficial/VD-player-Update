@@ -65,7 +65,7 @@ fun ThemeStudioScreen(
     onBack: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    var draft by remember(settings.themeConfig) { mutableStateOf(settings.themeConfig) }
+    var draft by remember { mutableStateOf(settings.themeConfig) }
     fun applyImmediate(next: ThemeConfig) {
         draft = next
         viewModel.updateSettings { it.copy(themeConfig = next) }
@@ -261,8 +261,9 @@ fun ThemeStudioScreen(
                         VaPrimaryButton(
                             text = stringResource(R.string.btn_save),
                             onClick = {
-                                viewModel.saveThemeConfig(draft)
-                                onBack()
+                                viewModel.saveThemeConfig(draft) {
+                                    onBack()
+                                }
                             },
                             modifier = Modifier.weight(1f)
                         )

@@ -16,15 +16,19 @@ import com.tkofficial.videodownloder.data.AppSettings
 import com.tkofficial.videodownloder.database.AppNotificationEntity
 import com.tkofficial.videodownloder.database.BackupRecordEntity
 import com.tkofficial.videodownloder.database.VaultMetadataEntity
+import com.tkofficial.videodownloder.models.ApiPlatformSlot
 import com.tkofficial.videodownloder.models.AppLanguage
 import com.tkofficial.videodownloder.models.FileEntry
 import com.tkofficial.videodownloder.models.IntegrityReport
 import com.tkofficial.videodownloder.models.MediaCategory
+import com.tkofficial.videodownloder.models.PlatformApiCheckStatus
+import com.tkofficial.videodownloder.models.PlatformApiEntry
 import com.tkofficial.videodownloder.models.StorageSummary
 import com.tkofficial.videodownloder.models.ThemeConfig
 import com.tkofficial.videodownloder.network.ApiConfigManager
 import com.tkofficial.videodownloder.network.ApiConfigStatus
 import com.tkofficial.videodownloder.network.ApiTestResult
+import com.tkofficial.videodownloder.network.CustomApiConfig
 import com.tkofficial.videodownloder.utilities.FormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,7 +63,11 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
             container.currentLanguage = loaded.language
             _isSettingsLoaded.value = true
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            AppSettings(themeConfig = prefsRepo.readCachedThemeConfigSync())
+        )
 
     val pinState = prefsRepo.pinStateFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, Triple<String?, String?, Pair<Int, Long>>(null, null, 0 to 0L))
@@ -114,6 +122,12 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     private val _isTestingApi = MutableStateFlow(false)
     val isTestingApi: StateFlow<Boolean> = _isTestingApi.asStateFlow()
 
+    private val _platformTestStates = MutableStateFlow<Map<ApiPlatformSlot, Boolean>>(emptyMap())
+    val platformTestStates: StateFlow<Map<ApiPlatformSlot, Boolean>> = _platformTestStates.asStateFlow()
+
+    private val _isTestingAllApis = MutableStateFlow(false)
+    val isTestingAllApis: StateFlow<Boolean> = _isTestingAllApis.asStateFlow()
+
     private suspend fun locString(@StringRes resId: Int, vararg args: Any): String {
         val lang = prefsRepo.settingsFlow.first().language
         return LocaleHelper.getLocalizedString(app, lang, resId, *args)
@@ -131,10 +145,11 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.updateSettings(transform) }
     }
 
-    fun saveThemeConfig(config: ThemeConfig) {
+    fun saveThemeConfig(config: ThemeConfig, onDone: (() -> Unit)? = null) {
         viewModelScope.launch {
             prefsRepo.updateSettings { it.copy(themeConfig = config) }
             _statusMessage.value = locString(R.string.msg_theme_saved)
+            onDone?.invoke()
         }
     }
 
@@ -261,12 +276,191 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                         }
                 }
                 val result = apiConfigManager.testConnection(candidate, key)
-                _apiTestResult.value = result
-                _statusMessage.value = result.message
+                val safeResult = result.copy(message = ApiConfigManager.maskSecretsInText(result.message))
+                _apiTestResult.value = safeResult
+                _statusMessage.value = safeResult.message
             } finally {
                 _isTestingApi.value = false
             }
         }
+    }
+
+    fun savePlatformApi(slot: ApiPlatformSlot, rawInput: String) {
+        viewModelScope.launch {
+            val trimmed = rawInput.trim()
+            if (trimmed.isBlank()) {
+                _statusMessage.value = locString(R.string.api_invalid_url_error)
+                return@launch
+            }
+            val currentSettings = prefsRepo.settingsFlow.first()
+            val existing = currentSettings.platformApis[slot]
+            val looksLikeUrl = trimmed.startsWith("https://", ignoreCase = true) ||
+                trimmed.startsWith("http://", ignoreCase = true)
+            val norm = if (looksLikeUrl) ApiConfigManager.normalizeEndpointInput(trimmed) else null
+            val targetEndpoint = norm?.baseUrl?.ifBlank { "" } ?: existing?.endpoint.orEmpty()
+
+            if (targetEndpoint.isBlank() ||
+                !ApiConfigManager.isValidEndpointUrl(targetEndpoint, allowHttp = currentSettings.allowCleartextHttp)
+            ) {
+                _statusMessage.value = locString(R.string.api_invalid_url_error)
+                return@launch
+            }
+
+            val rawKey = if (looksLikeUrl) {
+                norm?.extractedApiKey.orEmpty()
+            } else {
+                ApiConfigManager.extractRawApiKey(trimmed)
+            }
+            val encryptedKey = withContext(Dispatchers.IO) {
+                when {
+                    rawKey.isNotBlank() -> runCatching { securityManager.encryptSecretString(rawKey) }.getOrDefault("")
+                    else -> existing?.encryptedApiKey.orEmpty()
+                }
+            }
+
+            val updatedEntry = PlatformApiEntry(
+                slot = slot.name,
+                enabled = true,
+                endpoint = targetEndpoint,
+                encryptedApiKey = encryptedKey,
+                checkStatus = PlatformApiCheckStatus.UNKNOWN.name,
+                lastCheckedAtMs = 0L
+            )
+            prefsRepo.updateSettings { s ->
+                val nextMap = s.platformApis.toMutableMap().apply { put(slot, updatedEntry) }
+                if (slot == ApiPlatformSlot.ALL_IN_ONE) {
+                    s.copy(
+                        apiEnabled = true,
+                        customExtractorEndpoint = targetEndpoint,
+                        encryptedExtractorApiKey = encryptedKey,
+                        platformApis = nextMap
+                    )
+                } else {
+                    s.copy(platformApis = nextMap)
+                }
+            }
+            _statusMessage.value = locString(R.string.api_saved_toast)
+        }
+    }
+
+    fun clearPlatformApi(slot: ApiPlatformSlot) {
+        viewModelScope.launch {
+            prefsRepo.updateSettings { s ->
+                val nextMap = s.platformApis.toMutableMap().apply { remove(slot) }
+                if (slot == ApiPlatformSlot.ALL_IN_ONE) {
+                    s.copy(
+                        apiEnabled = false,
+                        customExtractorEndpoint = "",
+                        encryptedExtractorApiKey = "",
+                        platformApis = nextMap
+                    )
+                } else {
+                    s.copy(platformApis = nextMap)
+                }
+            }
+            _statusMessage.value = locString(R.string.api_removed_toast)
+        }
+    }
+
+    fun testPlatformApi(slot: ApiPlatformSlot) {
+        viewModelScope.launch {
+            if (_platformTestStates.value[slot] == true) return@launch
+            _platformTestStates.value = _platformTestStates.value + (slot to true)
+            try {
+                val ok = runSinglePlatformApiCheck(slot)
+                _statusMessage.value = if (ok) {
+                    locString(R.string.api_indicator_connected)
+                } else {
+                    locString(R.string.api_indicator_not_connected)
+                }
+            } finally {
+                _platformTestStates.value = _platformTestStates.value - slot
+            }
+        }
+    }
+
+    fun testAllPlatformApis() {
+        viewModelScope.launch {
+            if (_isTestingAllApis.value) return@launch
+            _isTestingAllApis.value = true
+            try {
+                val current = prefsRepo.settingsFlow.first()
+                val configuredSlots = ApiPlatformSlot.entries.filter { slot ->
+                    val entry = current.platformApis[slot]
+                    !entry?.endpoint.isNullOrBlank() ||
+                        (slot == ApiPlatformSlot.ALL_IN_ONE && current.customExtractorEndpoint.isNotBlank())
+                }
+                if (configuredSlots.isEmpty()) {
+                    _statusMessage.value = locString(R.string.api_indicator_not_connected)
+                    return@launch
+                }
+                var connectedCount = 0
+                for (slot in configuredSlots) {
+                    _platformTestStates.value = _platformTestStates.value + (slot to true)
+                    try {
+                        if (runSinglePlatformApiCheck(slot)) connectedCount++
+                    } finally {
+                        _platformTestStates.value = _platformTestStates.value - slot
+                    }
+                }
+                _statusMessage.value = if (connectedCount > 0) {
+                    "${locString(R.string.api_indicator_connected)}: $connectedCount/${configuredSlots.size}"
+                } else {
+                    locString(R.string.api_indicator_not_connected)
+                }
+            } finally {
+                _isTestingAllApis.value = false
+            }
+        }
+    }
+
+    private suspend fun runSinglePlatformApiCheck(slot: ApiPlatformSlot): Boolean {
+        val current = prefsRepo.settingsFlow.first()
+        val entry = current.platformApis[slot]
+        val endpoint = entry?.endpoint?.takeIf { it.isNotBlank() }
+            ?: if (slot == ApiPlatformSlot.ALL_IN_ONE) current.customExtractorEndpoint else ""
+        if (endpoint.isBlank()) {
+            return false
+        }
+        val encryptedKey = entry?.encryptedApiKey?.takeIf { it.isNotBlank() }
+            ?: if (slot == ApiPlatformSlot.ALL_IN_ONE) current.encryptedExtractorApiKey else ""
+        val key = withContext(Dispatchers.IO) {
+            val stored = ApiConfigManager.extractRawApiKey(
+                runCatching { securityManager.decryptSecretString(encryptedKey) }.getOrDefault("")
+            )
+            if (stored.isNotBlank()) {
+                stored
+            } else if (slot == ApiPlatformSlot.ALL_IN_ONE &&
+                ApiConfigManager.normalizeEndpointInput(endpoint).baseUrl.trimEnd('/') ==
+                CustomApiConfig.PRIMARY_ENDPOINT.trimEnd('/')
+            ) {
+                CustomApiConfig.effectiveApiKey()
+            } else {
+                ""
+            }
+        }
+        val candidate = current.copy(
+            apiEnabled = true,
+            customExtractorEndpoint = endpoint,
+            secondaryExtractorEndpoint = "",
+            backupExtractorEndpoint = ""
+        )
+        val result = apiConfigManager.testConnection(candidate, key)
+        val connected = result.status == ApiConfigStatus.CONNECTED
+        val now = System.currentTimeMillis()
+        prefsRepo.updateSettings { s ->
+            val prev = s.platformApis[slot] ?: PlatformApiEntry(slot = slot.name, endpoint = endpoint, encryptedApiKey = encryptedKey)
+            val nextEntry = prev.copy(
+                slot = slot.name,
+                enabled = true,
+                endpoint = endpoint,
+                encryptedApiKey = prev.encryptedApiKey.ifBlank { encryptedKey },
+                checkStatus = if (connected) PlatformApiCheckStatus.CONNECTED.name else PlatformApiCheckStatus.FAILED.name,
+                lastCheckedAtMs = now
+            )
+            s.copy(platformApis = s.platformApis + (slot to nextEntry))
+        }
+        return connected
     }
 
     fun resetApiConfigToDefaults() {

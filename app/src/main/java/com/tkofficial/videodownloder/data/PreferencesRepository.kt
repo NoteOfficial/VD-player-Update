@@ -11,16 +11,22 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.tkofficial.videodownloder.models.ApiPlatformSlot
 import com.tkofficial.videodownloder.models.AppLanguage
 import com.tkofficial.videodownloder.models.AspectRatioMode
 import com.tkofficial.videodownloder.models.DecoderMode
+import com.tkofficial.videodownloder.models.PlatformApiEntry
 import com.tkofficial.videodownloder.models.ThemeConfig
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "downloader_va_prefs")
+private const val THEME_MIRROR_PREFS = "vd_player_theme_mirror"
+private const val THEME_MIRROR_KEY = "theme_config_json"
 
 data class AppSettings(
     // General & User Display (strictly separate from fixed DeveloperIdentity)
@@ -83,6 +89,9 @@ data class AppSettings(
     val secondaryExtractorEndpoint: String = "",
     val backupExtractorEndpoint: String = "",
     val encryptedExtractorApiKey: String = "",
+
+    // Multi-platform encrypted API slots (All-in-One, TikTok, YouTube, Instagram, Facebook, Snapchat)
+    val platformApis: Map<ApiPlatformSlot, PlatformApiEntry> = emptyMap(),
 
     // Privacy & Security
     val appLockEnabled: Boolean = false,
@@ -151,6 +160,7 @@ class PreferencesRepository(private val context: Context) {
         val SECONDARY_EXTRACTOR_URL = stringPreferencesKey("secondary_extractor_url")
         val BACKUP_EXTRACTOR_URL = stringPreferencesKey("backup_extractor_url")
         val EXTRACTOR_KEY_ENC = stringPreferencesKey("encrypted_extractor_key")
+        val PLATFORM_APIS_JSON = stringPreferencesKey("platform_apis_json")
         val APP_LOCK = booleanPreferencesKey("app_lock_enabled")
         val BIOMETRIC = booleanPreferencesKey("biometric_enabled")
         val AUTO_LOCK_SEC = intPreferencesKey("auto_lock_seconds")
@@ -168,11 +178,34 @@ class PreferencesRepository(private val context: Context) {
         val LOCKOUT_UNTIL = longPreferencesKey("sec_lockout_until")
     }
 
+    private val themeMirrorPrefs by lazy {
+        context.getSharedPreferences(THEME_MIRROR_PREFS, Context.MODE_PRIVATE)
+    }
+
     @Volatile
     private var cachedThemeRaw: String? = null
 
     @Volatile
     private var cachedThemeConfig: ThemeConfig = ThemeConfig()
+
+    @Volatile
+    private var cachedPlatformApisRaw: String? = null
+
+    @Volatile
+    private var cachedPlatformApis: Map<ApiPlatformSlot, PlatformApiEntry> = emptyMap()
+
+    /** Fast synchronous read so cold launch frame 1 renders the exact saved theme with zero flicker. */
+    fun readCachedThemeConfigSync(): ThemeConfig {
+        val raw = runCatching { themeMirrorPrefs.getString(THEME_MIRROR_KEY, null) }.getOrNull()
+        return decodeThemeConfig(raw)
+    }
+
+    private fun writeThemeMirrorSync(themeConfig: ThemeConfig) {
+        val encoded = runCatching { json.encodeToString(themeConfig) }.getOrNull() ?: return
+        cachedThemeRaw = encoded
+        cachedThemeConfig = themeConfig
+        runCatching { themeMirrorPrefs.edit().putString(THEME_MIRROR_KEY, encoded).commit() }
+    }
 
     private fun decodeThemeConfig(rawJson: String?): ThemeConfig {
         if (rawJson.isNullOrBlank()) return ThemeConfig()
@@ -181,6 +214,30 @@ class PreferencesRepository(private val context: Context) {
         cachedThemeRaw = rawJson
         cachedThemeConfig = decoded
         return decoded
+    }
+
+    private fun decodePlatformApis(rawJson: String?): Map<ApiPlatformSlot, PlatformApiEntry> {
+        if (rawJson.isNullOrBlank()) return emptyMap()
+        if (rawJson == cachedPlatformApisRaw) return cachedPlatformApis
+        val decoded = runCatching {
+            val rawMap = json.decodeFromString<Map<String, PlatformApiEntry>>(rawJson)
+            buildMap<ApiPlatformSlot, PlatformApiEntry> {
+                rawMap.forEach { (key, entry) ->
+                    val slot = runCatching { ApiPlatformSlot.valueOf(key) }.getOrNull()
+                    if (slot != null) {
+                        put(slot, entry.copy(slot = slot.name))
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+        cachedPlatformApisRaw = rawJson
+        cachedPlatformApis = decoded
+        return decoded
+    }
+
+    private fun encodePlatformApis(map: Map<ApiPlatformSlot, PlatformApiEntry>): String {
+        val stringMap = map.entries.associate { (k, v) -> k.name to v.copy(slot = k.name) }
+        return json.encodeToString(stringMap)
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -193,6 +250,13 @@ class PreferencesRepository(private val context: Context) {
             DecoderMode.valueOf(prefs[Keys.VIDEO_DECODER] ?: DecoderMode.AUTO.name)
         }.getOrDefault(DecoderMode.AUTO)
         val theme = decodeThemeConfig(prefs[Keys.THEME_CONFIG])
+        val mirrorRaw = if (prefs[Keys.THEME_CONFIG].isNullOrBlank()) {
+            runCatching { themeMirrorPrefs.getString(THEME_MIRROR_KEY, null) }.getOrNull()
+        } else {
+            null
+        }
+        val effectiveTheme = if (mirrorRaw != null) decodeThemeConfig(mirrorRaw) else theme
+        val platformApis = decodePlatformApis(prefs[Keys.PLATFORM_APIS_JSON])
 
         AppSettings(
             userDisplayName = prefs[Keys.USER_NAME] ?: "Media Explorer",
@@ -239,6 +303,7 @@ class PreferencesRepository(private val context: Context) {
             secondaryExtractorEndpoint = prefs[Keys.SECONDARY_EXTRACTOR_URL] ?: "",
             backupExtractorEndpoint = prefs[Keys.BACKUP_EXTRACTOR_URL] ?: "",
             encryptedExtractorApiKey = prefs[Keys.EXTRACTOR_KEY_ENC] ?: "",
+            platformApis = platformApis,
             appLockEnabled = prefs[Keys.APP_LOCK] ?: false,
             biometricEnabled = prefs[Keys.BIOMETRIC] ?: false,
             autoLockSeconds = prefs[Keys.AUTO_LOCK_SEC] ?: 60,
@@ -247,12 +312,14 @@ class PreferencesRepository(private val context: Context) {
             lowEndDeviceMode = prefs[Keys.LOW_END] ?: false,
             highContrastLabels = prefs[Keys.HIGH_CONTRAST] ?: false,
             persistedVideoFolderUris = prefs[Keys.SAF_VIDEO_FOLDERS] ?: emptySet(),
-            themeConfig = theme
+            themeConfig = effectiveTheme
         )
     }
 
-    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
+    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) = withContext(NonCancellable) {
         context.dataStore.edit { prefs ->
+            val currentThemeRaw = prefs[Keys.THEME_CONFIG]
+                ?: runCatching { themeMirrorPrefs.getString(THEME_MIRROR_KEY, null) }.getOrNull()
             val current = AppSettings(
                 userDisplayName = prefs[Keys.USER_NAME] ?: "Media Explorer",
                 language = AppLanguage.entries.firstOrNull { it.tag == prefs[Keys.LANGUAGE] } ?: AppLanguage.ENGLISH,
@@ -298,6 +365,7 @@ class PreferencesRepository(private val context: Context) {
                 secondaryExtractorEndpoint = prefs[Keys.SECONDARY_EXTRACTOR_URL] ?: "",
                 backupExtractorEndpoint = prefs[Keys.BACKUP_EXTRACTOR_URL] ?: "",
                 encryptedExtractorApiKey = prefs[Keys.EXTRACTOR_KEY_ENC] ?: "",
+                platformApis = decodePlatformApis(prefs[Keys.PLATFORM_APIS_JSON]),
                 appLockEnabled = prefs[Keys.APP_LOCK] ?: false,
                 biometricEnabled = prefs[Keys.BIOMETRIC] ?: false,
                 autoLockSeconds = prefs[Keys.AUTO_LOCK_SEC] ?: 60,
@@ -306,7 +374,7 @@ class PreferencesRepository(private val context: Context) {
                 lowEndDeviceMode = prefs[Keys.LOW_END] ?: false,
                 highContrastLabels = prefs[Keys.HIGH_CONTRAST] ?: false,
                 persistedVideoFolderUris = prefs[Keys.SAF_VIDEO_FOLDERS] ?: emptySet(),
-                themeConfig = runCatching { prefs[Keys.THEME_CONFIG]?.let { json.decodeFromString<ThemeConfig>(it) } }.getOrNull() ?: ThemeConfig()
+                themeConfig = decodeThemeConfig(currentThemeRaw)
             )
             val updated = transform(current)
             prefs[Keys.USER_NAME] = updated.userDisplayName
@@ -353,6 +421,10 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.SECONDARY_EXTRACTOR_URL] = updated.secondaryExtractorEndpoint
             prefs[Keys.BACKUP_EXTRACTOR_URL] = updated.backupExtractorEndpoint
             prefs[Keys.EXTRACTOR_KEY_ENC] = updated.encryptedExtractorApiKey
+            val encodedApis = encodePlatformApis(updated.platformApis)
+            prefs[Keys.PLATFORM_APIS_JSON] = encodedApis
+            cachedPlatformApisRaw = encodedApis
+            cachedPlatformApis = updated.platformApis
             prefs[Keys.APP_LOCK] = updated.appLockEnabled
             prefs[Keys.BIOMETRIC] = updated.biometricEnabled
             prefs[Keys.AUTO_LOCK_SEC] = updated.autoLockSeconds
@@ -361,7 +433,9 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.LOW_END] = updated.lowEndDeviceMode
             prefs[Keys.HIGH_CONTRAST] = updated.highContrastLabels
             prefs[Keys.SAF_VIDEO_FOLDERS] = updated.persistedVideoFolderUris
-            prefs[Keys.THEME_CONFIG] = json.encodeToString(updated.themeConfig)
+            val encodedTheme = json.encodeToString(updated.themeConfig)
+            prefs[Keys.THEME_CONFIG] = encodedTheme
+            writeThemeMirrorSync(updated.themeConfig)
         }
     }
 

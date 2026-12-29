@@ -18,6 +18,7 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -64,7 +65,8 @@ class LinkAnalyzer(
         apiVersion: String = "v1",
         connectTimeoutSeconds: Int = 15,
         retryLimit: Int = 2,
-        apiEnabled: Boolean = true
+        apiEnabled: Boolean = true,
+        endpointCandidates: List<Pair<String, String>> = emptyList()
     ): Result<AnalyzedMedia> = withContext(Dispatchers.IO) {
         val url = rawUrl.trim()
         if (!FormatUtils.isValidDownloadUrl(url, allowHttp)) {
@@ -78,39 +80,68 @@ class LinkAnalyzer(
 
         val client = buildClient(timeoutSeconds, connectTimeoutSeconds)
 
-        // 1. If API service is enabled and endpoints are configured, query Primary -> Secondary -> Backup
-        val orderedEndpoints = listOf(customEndpoint, secondaryEndpoint, backupEndpoint)
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
+        // 1. If API service is enabled and endpoints are configured, query platform-specific -> All-in-One -> backup
+        val orderedCandidates: List<Pair<String, String>> = buildList {
+            endpointCandidates.forEach { (ep, key) ->
+                val clean = ep.trim()
+                if (clean.isNotBlank()) add(clean to key)
+            }
+            listOf(customEndpoint, secondaryEndpoint, backupEndpoint).forEach { ep ->
+                val clean = ep.trim()
+                if (clean.isNotBlank()) add(clean to decryptedApiKey)
+            }
+        }.distinctBy { (ep, key) -> "${ep.trimEnd('/')}|${key.hashCode()}" }
 
         var apiErrorNote: String? = null
-        if (apiEnabled && orderedEndpoints.isNotEmpty()) {
-            for (endpoint in orderedEndpoints) {
+        if (apiEnabled && orderedCandidates.isNotEmpty()) {
+            for ((endpoint, candidateKey) in orderedCandidates) {
                 if (!FormatUtils.isValidDownloadUrl(endpoint, allowHttp = allowHttp)) {
-                    apiErrorNote = "Invalid Configuration: $endpoint"
+                    apiErrorNote = "Invalid Configuration"
                     continue
                 }
+                val platformFallback = resolvePlatformFallbackEndpoint(endpoint, url)
+                var expandedUrl: String? = null
                 val attempts = retryLimit.coerceIn(0, 5) + 1
                 for (attempt in 0 until attempts) {
+                    val activeEndpoint = when {
+                        attempt >= 1 && platformFallback != null -> platformFallback
+                        else -> endpoint
+                    }
+                    val activeTargetUrl = if (attempt >= 1) {
+                        if (expandedUrl == null && isShortShareUrl(url)) {
+                            expandedUrl = expandShortShareUrl(client, url, allowHttp)
+                        }
+                        expandedUrl ?: url
+                    } else {
+                        url
+                    }
                     val outcome = queryCustomExtractor(
                         client = client,
-                        rawEndpoint = endpoint,
-                        apiKey = decryptedApiKey,
+                        rawEndpoint = activeEndpoint,
+                        apiKey = candidateKey,
                         apiVersion = apiVersion,
-                        targetUrl = url,
+                        targetUrl = activeTargetUrl,
                         allowHttp = allowHttp
                     )
                     if (outcome.media != null) {
                         return@withContext Result.success(outcome.media)
                     }
-                    apiErrorNote = outcome.errorReason
+                    apiErrorNote = outcome.errorReason?.let { ApiConfigManager.maskSecretsInText(it) }
                     if (outcome.isAuthFailure || outcome.errorReason?.contains("451") == true) {
                         break // Do not retry 401/403/451 on same endpoint
                     }
                     if (attempt < attempts - 1) {
-                        delay(600L * (attempt + 1))
+                        val isRateLimited = apiErrorNote?.contains("rate-limit", ignoreCase = true) == true ||
+                            apiErrorNote?.contains("429") == true ||
+                            apiErrorNote?.contains("fetch fail", ignoreCase = true) == true
+                        delay(if (isRateLimited) 1000L * (attempt + 1) else 600L * (attempt + 1))
                     }
+                }
+                if (apiErrorNote != null &&
+                    (apiErrorNote.contains("rate-limit", ignoreCase = true) ||
+                        apiErrorNote.contains("fetch fail", ignoreCase = true))
+                ) {
+                    apiErrorNote = "$apiErrorNote (API server busy or private link — try again shortly.)"
                 }
             }
         }
@@ -134,7 +165,7 @@ class LinkAnalyzer(
             }
             val apiHint = when {
                 apiErrorNote != null -> apiErrorNote
-                !apiEnabled || orderedEndpoints.isEmpty() -> "API Not Configured. Configure an authorized API in Settings -> API Management for protected platforms."
+                !apiEnabled || orderedCandidates.isEmpty() -> "API Not Configured. Configure an API in Settings -> API Management for protected platforms."
                 else -> "Unsupported platform or no downloadable media stream found on $host."
             }
             return@withContext Result.failure(
@@ -172,6 +203,57 @@ class LinkAnalyzer(
                 analysisNotes = if (headInfo.supportsRange) null else "Server did not advertise Accept-Ranges: bytes. Resume after pause may restart."
             )
         )
+    }
+
+    internal fun resolvePlatformFallbackEndpoint(rawEndpoint: String, targetUrl: String): String? {
+        val normBase = ApiConfigManager.normalizeEndpointInput(rawEndpoint).baseUrl
+        val epUrl = normBase.toHttpUrlOrNull() ?: return null
+        val epHost = epUrl.host.lowercase()
+        val epPath = epUrl.encodedPath.lowercase().trimEnd('/')
+        val isRootWorkerEndpoint = (epHost.endsWith(".workers.dev") && (epPath.isEmpty() || epPath == "/all" || epPath == "/download"))
+        if (!isRootWorkerEndpoint) return null
+
+        val targetHost = runCatching { URI(targetUrl).host.orEmpty().lowercase() }.getOrDefault("")
+        val route = when {
+            targetHost.contains("tiktok.com") -> "/tiktok"
+            targetHost.contains("youtube.com") || targetHost == "youtu.be" -> "/youtube"
+            targetHost.contains("facebook.com") || targetHost.contains("fb.watch") || targetHost == "fb.com" -> "/facebook"
+            targetHost.contains("instagram.com") || targetHost.contains("instagr.am") -> "/instagram"
+            targetHost.contains("snapchat.com") || targetHost.contains("snap.com") -> "/snapchat"
+            targetHost.contains("twitter.com") || targetHost == "x.com" || targetHost.endsWith(".x.com") || targetHost == "t.co" -> "/twitter"
+            targetHost.contains("pinterest.") || targetHost == "pin.it" -> "/pinterest"
+            targetHost.contains("terabox") || targetHost.contains("1024tera") -> "/terabox"
+            else -> return null
+        }
+        return epUrl.newBuilder().encodedPath(route).build().toString()
+    }
+
+    private fun isShortShareUrl(rawUrl: String): Boolean {
+        val host = runCatching { URI(rawUrl).host.orEmpty().lowercase() }.getOrDefault("")
+        return host in setOf("vt.tiktok.com", "vm.tiktok.com", "fb.watch", "pin.it", "t.co")
+    }
+
+    private fun expandShortShareUrl(client: OkHttpClient, rawUrl: String, allowHttp: Boolean): String? {
+        return runCatching {
+            val noRedirectClient = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+            val req = Request.Builder()
+                .url(rawUrl)
+                .get()
+                .header("User-Agent", BROWSER_USER_AGENT)
+                .build()
+            noRedirectClient.newCall(req).execute().use { resp ->
+                if (resp.code !in listOf(301, 302, 303, 307, 308)) return@use null
+                val loc = resp.header("Location")?.trim().orEmpty()
+                if (loc.isBlank()) return@use null
+                val resolved = resolveRelativeUrl(rawUrl, loc)
+                if (!FormatUtils.isValidDownloadUrl(resolved, allowHttp = allowHttp)) return@use null
+                val parsed = resolved.toHttpUrlOrNull() ?: return@use resolved
+                val cleanBuilder = parsed.newBuilder()
+                listOf("_r", "_t", "is_from_webapp", "sender_device", "fbclid", "igshid", "igsh")
+                    .forEach { cleanBuilder.removeAllQueryParameters(it) }
+                cleanBuilder.build().toString()
+            }
+        }.getOrNull()
     }
 
     private fun queryCustomExtractor(
@@ -256,7 +338,7 @@ class LinkAnalyzer(
                 val hint = if (apiMsg?.contains("missing api_key", ignoreCase = true) == true ||
                     apiMsg?.contains("invalid api_key", ignoreCase = true) == true
                 ) {
-                    " — Profile → Settings → API Management এ ?api_key=... সহ API লিংক দিন।"
+                    " — Check your API connection in Profile → Settings → API Management."
                 } else {
                     ""
                 }

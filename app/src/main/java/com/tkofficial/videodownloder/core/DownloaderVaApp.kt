@@ -130,6 +130,16 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
                     current.encryptedExtractorApiKey
                 }
                 container.preferencesRepository.updateSettings { s ->
+                    val nextMap = s.platformApis.toMutableMap()
+                    if (nextMap[com.tkofficial.videodownloder.models.ApiPlatformSlot.ALL_IN_ONE]?.endpoint.isNullOrBlank()) {
+                        nextMap[com.tkofficial.videodownloder.models.ApiPlatformSlot.ALL_IN_ONE] =
+                            com.tkofficial.videodownloder.models.PlatformApiEntry(
+                                slot = com.tkofficial.videodownloder.models.ApiPlatformSlot.ALL_IN_ONE.name,
+                                enabled = assetCfg.enabled,
+                                endpoint = assetCfg.primaryEndpoint,
+                                encryptedApiKey = seededKey
+                            )
+                    }
                     s.copy(
                         apiEnabled = assetCfg.enabled,
                         customExtractorEndpoint = assetCfg.primaryEndpoint,
@@ -140,6 +150,7 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
                         connectTimeoutSeconds = assetCfg.connectTimeoutSeconds,
                         retryLimit = assetCfg.retryLimit,
                         encryptedExtractorApiKey = seededKey,
+                        platformApis = nextMap,
                         allowCleartextHttp = s.allowCleartextHttp || com.tkofficial.videodownloder.network.CustomApiConfig.ALLOW_CLEARTEXT_HTTP
                     )
                 }
@@ -166,22 +177,38 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
                         ) -> customKey
                     else -> ""
                 }
-                if (endpointsChanged || storedKeyNeedsCleanup || rawKeyToSeed.isNotBlank()) {
+                val needsAllInOneMigration = currentNorm.baseUrl.isNotBlank() &&
+                    current.platformApis[com.tkofficial.videodownloder.models.ApiPlatformSlot.ALL_IN_ONE]?.endpoint.isNullOrBlank()
+                if (endpointsChanged || storedKeyNeedsCleanup || rawKeyToSeed.isNotBlank() || needsAllInOneMigration) {
                     val encryptedSeed = if (rawKeyToSeed.isNotBlank()) {
                         runCatching { container.securityManager.encryptSecretString(rawKeyToSeed) }.getOrDefault("")
                     } else {
                         current.encryptedExtractorApiKey
                     }
                     container.preferencesRepository.updateSettings { s ->
+                        val effectiveKey = when {
+                            storedKeyNeedsCleanup && encryptedSeed.isNotBlank() -> encryptedSeed
+                            s.encryptedExtractorApiKey.isBlank() && encryptedSeed.isNotBlank() -> encryptedSeed
+                            else -> s.encryptedExtractorApiKey
+                        }
+                        val nextMap = s.platformApis.toMutableMap()
+                        if (currentNorm.baseUrl.isNotBlank() &&
+                            nextMap[com.tkofficial.videodownloder.models.ApiPlatformSlot.ALL_IN_ONE]?.endpoint.isNullOrBlank()
+                        ) {
+                            nextMap[com.tkofficial.videodownloder.models.ApiPlatformSlot.ALL_IN_ONE] =
+                                com.tkofficial.videodownloder.models.PlatformApiEntry(
+                                    slot = com.tkofficial.videodownloder.models.ApiPlatformSlot.ALL_IN_ONE.name,
+                                    enabled = s.apiEnabled,
+                                    endpoint = currentNorm.baseUrl,
+                                    encryptedApiKey = effectiveKey
+                                )
+                        }
                         s.copy(
                             customExtractorEndpoint = currentNorm.baseUrl,
                             secondaryExtractorEndpoint = secondaryNorm.baseUrl,
                             backupExtractorEndpoint = backupNorm.baseUrl,
-                            encryptedExtractorApiKey = when {
-                                storedKeyNeedsCleanup && encryptedSeed.isNotBlank() -> encryptedSeed
-                                s.encryptedExtractorApiKey.isBlank() && encryptedSeed.isNotBlank() -> encryptedSeed
-                                else -> s.encryptedExtractorApiKey
-                            }
+                            encryptedExtractorApiKey = effectiveKey,
+                            platformApis = nextMap
                         )
                     }
                 }

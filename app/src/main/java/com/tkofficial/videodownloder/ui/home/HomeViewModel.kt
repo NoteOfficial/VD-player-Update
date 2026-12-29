@@ -200,6 +200,53 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun buildEndpointCandidates(s: AppSettings, targetUrl: String): List<Pair<String, String>> {
+        val detectedSlot = ApiConfigManager.detectPlatformSlot(targetUrl)
+        val candidates = mutableListOf<Pair<String, String>>()
+
+        fun decryptForSlot(endpoint: String, encryptedKey: String, allowDefaultKey: Boolean): String {
+            val stored = ApiConfigManager.extractRawApiKey(
+                runCatching { securityManager.decryptSecretString(encryptedKey) }.getOrDefault("")
+            )
+            if (stored.isNotBlank()) return stored
+            if (allowDefaultKey) {
+                val normSaved = ApiConfigManager.normalizeEndpointInput(endpoint).baseUrl.trimEnd('/')
+                val normDefault = CustomApiConfig.PRIMARY_ENDPOINT.trimEnd('/')
+                if (normSaved.isBlank() || normSaved == normDefault) {
+                    return CustomApiConfig.effectiveApiKey()
+                }
+            }
+            return ""
+        }
+
+        // 1. Dedicated platform API slot takes top priority (TikTok / YouTube / Instagram / Facebook / Snapchat)
+        if (detectedSlot != com.tkofficial.videodownloder.models.ApiPlatformSlot.ALL_IN_ONE) {
+            val slotEntry = s.platformApis[detectedSlot]
+            if (slotEntry != null && slotEntry.enabled && slotEntry.endpoint.isNotBlank()) {
+                val slotKey = decryptForSlot(slotEntry.endpoint, slotEntry.encryptedApiKey, allowDefaultKey = false)
+                candidates.add(slotEntry.endpoint to slotKey)
+            }
+        }
+
+        // 2. All-in-One platform slot
+        val allInOneEntry = s.platformApis[com.tkofficial.videodownloder.models.ApiPlatformSlot.ALL_IN_ONE]
+        if (allInOneEntry != null && allInOneEntry.enabled && allInOneEntry.endpoint.isNotBlank()) {
+            val allKey = decryptForSlot(allInOneEntry.endpoint, allInOneEntry.encryptedApiKey, allowDefaultKey = true)
+            candidates.add(allInOneEntry.endpoint to allKey)
+        }
+
+        // 3. Legacy primary/secondary/backup endpoints fallback
+        val legacyPrimary = s.customExtractorEndpoint.ifBlank {
+            if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
+        }
+        val legacyKey = resolveEffectiveApiKey(s)
+        if (legacyPrimary.isNotBlank()) candidates.add(legacyPrimary to legacyKey)
+        if (s.secondaryExtractorEndpoint.isNotBlank()) candidates.add(s.secondaryExtractorEndpoint to legacyKey)
+        if (s.backupExtractorEndpoint.isNotBlank()) candidates.add(s.backupExtractorEndpoint to legacyKey)
+
+        return candidates.distinctBy { "${it.first.trim()}|${it.second.trim()}" }
+    }
+
     fun analyzeSingleLink(customUrl: String? = null) {
         val target = (customUrl ?: _urlInput.value).trim()
         if (customUrl != null) _urlInput.value = target
@@ -208,8 +255,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _analysisState.value = UiState.Loading
             val s = prefsRepo.settingsFlow.first()
-            val apiKey = resolveEffectiveApiKey(s)
-            val endpoint = s.customExtractorEndpoint.ifBlank {
+            val candidates = buildEndpointCandidates(s, target)
+            val apiKey = candidates.firstOrNull()?.second ?: resolveEffectiveApiKey(s)
+            val endpoint = candidates.firstOrNull()?.first ?: s.customExtractorEndpoint.ifBlank {
                 if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
             }
             val result = linkAnalyzer.analyze(
@@ -223,12 +271,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 apiVersion = s.apiVersion,
                 connectTimeoutSeconds = s.connectTimeoutSeconds,
                 retryLimit = s.retryLimit,
-                apiEnabled = s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured())
+                apiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured()),
+                endpointCandidates = candidates
             )
             val failMsg = locString(R.string.msg_failed_analyze)
             _analysisState.value = result.fold(
                 onSuccess = { UiState.Success(it) },
-                onFailure = { UiState.Error(it.localizedMessage ?: failMsg) }
+                onFailure = { UiState.Error(ApiConfigManager.maskSecretsInText(it.localizedMessage ?: failMsg)) }
             )
         }
     }
@@ -265,11 +314,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val s = prefsRepo.settingsFlow.first()
-            val apiKey = resolveEffectiveApiKey(s)
-            val endpoint = s.customExtractorEndpoint.ifBlank {
-                if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
-            }
-            val effectiveApiEnabled = s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured())
             var queuedCount = 0
             var failedCount = 0
 
@@ -278,6 +322,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     failedCount++
                     continue
                 }
+                val candidates = buildEndpointCandidates(s, line)
+                val apiKey = candidates.firstOrNull()?.second ?: resolveEffectiveApiKey(s)
+                val endpoint = candidates.firstOrNull()?.first ?: s.customExtractorEndpoint.ifBlank {
+                    if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
+                }
+                val effectiveApiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured())
                 val analyzed = linkAnalyzer.analyze(
                     rawUrl = line,
                     allowHttp = s.allowCleartextHttp,
@@ -289,7 +339,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     apiVersion = s.apiVersion,
                     connectTimeoutSeconds = s.connectTimeoutSeconds,
                     retryLimit = s.retryLimit,
-                    apiEnabled = effectiveApiEnabled
+                    apiEnabled = effectiveApiEnabled,
+                    endpointCandidates = candidates
                 ).getOrNull()
 
                 if (analyzed != null && analyzed.options.isNotEmpty()) {

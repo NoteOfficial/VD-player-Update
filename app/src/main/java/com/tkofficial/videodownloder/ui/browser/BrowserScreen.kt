@@ -84,6 +84,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.tkofficial.videodownloder.core.LocaleHelper
+import com.tkofficial.videodownloder.ui.components.PulsingRippleLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.VaIconButton
@@ -280,11 +281,23 @@ fun BrowserScreen(
         }
 
         if (currentTab.isLoading && currentTab.progress in 1..99) {
-            LinearProgressIndicator(
-                progress = { currentTab.progress / 100f },
-                modifier = Modifier.fillMaxWidth().height(3.dp),
-                color = tokens.primaryAccent
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().background(tokens.cardSurface).padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PulsingRippleLoader(size = 24.dp)
+                LinearProgressIndicator(
+                    progress = { currentTab.progress / 100f },
+                    modifier = Modifier.weight(1f).height(4.dp),
+                    color = tokens.primaryAccent
+                )
+                Text(
+                    text = "${currentTab.progress}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.primaryAccent
+                )
+            }
         }
 
         // WebView Viewport

@@ -79,6 +79,7 @@ class MediaLibraryRepository(
                 MediaStore.Video.Media.HEIGHT,
                 MediaStore.Video.Media.MIME_TYPE,
                 MediaStore.Video.Media.DATE_ADDED,
+                MediaStore.Video.Media.DATE_MODIFIED,
                 MediaStore.Video.Media.DATA
             )
             runCatching {
@@ -87,7 +88,7 @@ class MediaLibraryRepository(
                     projection,
                     null,
                     null,
-                    "${MediaStore.Video.Media.DATE_ADDED} DESC"
+                    "${MediaStore.Video.Media.DATE_MODIFIED} DESC, ${MediaStore.Video.Media.DATE_ADDED} DESC"
                 )?.use { cursor ->
                     val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
                     val titleCol = cursor.getColumnIndex(MediaStore.Video.Media.TITLE)
@@ -99,6 +100,7 @@ class MediaLibraryRepository(
                     val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
                     val mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
                     val dateCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
+                    val modCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
                     val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
 
                     while (cursor.moveToNext()) {
@@ -112,6 +114,8 @@ class MediaLibraryRepository(
                         val title = (if (titleCol >= 0) cursor.getString(titleCol) else null)
                             ?.takeIf { it.isNotBlank() }
                             ?: displayName.substringBeforeLast('.').ifBlank { "Video $msId" }
+                        val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol).coerceAtLeast(0L) else 0L
+                        val dateModified = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) else 0L
                         if (dataPath.isNotBlank()) seenPaths.add(dataPath)
                         result.putIfAbsent(
                             uriStr,
@@ -128,7 +132,7 @@ class MediaLibraryRepository(
                                 mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "video/mp4" else "video/mp4",
                                 isVideo = true,
                                 isDownloadedByApp = false,
-                                dateAddedSec = if (dateCol >= 0) cursor.getLong(dateCol).coerceAtLeast(0L) else 0L
+                                dateAddedSec = if (dateAdded > 0L) dateAdded else dateModified
                             )
                         )
                     }
@@ -136,51 +140,60 @@ class MediaLibraryRepository(
             }
         }
 
-        // 2. Videos inside user-granted SAF folders (single-cursor IPC query for fast folder loads)
+        // 2. Videos inside user-granted SAF folders (fast recursive cursor scan up to depth 2, zero DocumentFile IPC)
+        val safProjection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        )
         persistedFolderUris.forEach { treeStr ->
             runCatching {
                 val treeUri = Uri.parse(treeStr)
-                val docTree = DocumentFile.fromTreeUri(context, treeUri)
-                val folderName = docTree?.name ?: "Local Folder"
-                val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
-                val safProjection = arrayOf(
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE,
-                    DocumentsContract.Document.COLUMN_SIZE,
-                    DocumentsContract.Document.COLUMN_LAST_MODIFIED
-                )
-                context.contentResolver.query(childrenUri, safProjection, null, null, null)?.use { cursor ->
-                    val docIdCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                    val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                    val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                    val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
-                    val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-                    while (cursor.moveToNext()) {
-                        val docId = if (docIdCol >= 0) cursor.getString(docIdCol).orEmpty() else continue
-                        val type = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
-                        if (type == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                        val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
-                        if (type.startsWith("video/") || FormatUtils.classifyMimeType(type, name).name == "VIDEO") {
-                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                            val uriStr = docUri.toString()
-                            result.putIfAbsent(
-                                uriStr,
-                                DeviceMediaItem(
-                                    id = "saf_${uriStr.hashCode()}",
-                                    uriString = uriStr,
-                                    title = name.substringBeforeLast('.').ifBlank { "Video" },
-                                    fileName = name.ifBlank { "video.mp4" },
-                                    folderName = folderName,
-                                    durationMs = 0L,
-                                    sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L,
-                                    mimeType = type.ifBlank { "video/mp4" },
-                                    isVideo = true,
-                                    isDownloadedByApp = false,
-                                    dateAddedSec = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) / 1000L else 0L
+                val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                val rootLabel = rootDocId.substringAfterLast(':').substringAfterLast('/').ifBlank { "Local Folder" }
+                val queue = ArrayDeque<Triple<String, String, Int>>()
+                queue.add(Triple(rootDocId, rootLabel, 0))
+                while (queue.isNotEmpty()) {
+                    val (parentDocId, folderName, depth) = queue.removeFirst()
+                    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+                    context.contentResolver.query(childrenUri, safProjection, null, null, null)?.use { cursor ->
+                        val docIdCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                        val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                        while (cursor.moveToNext()) {
+                            val docId = if (docIdCol >= 0) cursor.getString(docIdCol).orEmpty() else continue
+                            val type = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
+                            val name = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                            if (type == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                if (depth < 2 && !name.startsWith(".")) {
+                                    queue.add(Triple(docId, name.ifBlank { folderName }, depth + 1))
+                                }
+                                continue
+                            }
+                            if (type.startsWith("video/") || FormatUtils.classifyMimeType(type, name).name == "VIDEO") {
+                                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                                val uriStr = docUri.toString()
+                                result.putIfAbsent(
+                                    uriStr,
+                                    DeviceMediaItem(
+                                        id = "saf_${uriStr.hashCode()}",
+                                        uriString = uriStr,
+                                        title = name.substringBeforeLast('.').ifBlank { "Video" },
+                                        fileName = name.ifBlank { "video.mp4" },
+                                        folderName = folderName,
+                                        durationMs = 0L,
+                                        sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L,
+                                        mimeType = type.ifBlank { "video/mp4" },
+                                        isVideo = true,
+                                        isDownloadedByApp = false,
+                                        dateAddedSec = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) / 1000L else 0L
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
@@ -255,77 +268,9 @@ class MediaLibraryRepository(
             emit(emptyList())
             return@flow
         }
-        val items = ArrayList<DownloadedMediaEntity>(128)
-        var emittedInitialPreview = false
+        val items = ArrayList<DownloadedMediaEntity>(256)
 
-        if (hasImagesPermission) {
-            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-            } else {
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            }
-            val projection = arrayOf(
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.TITLE,
-                MediaStore.Images.Media.DISPLAY_NAME,
-                MediaStore.Images.Media.SIZE,
-                MediaStore.Images.Media.WIDTH,
-                MediaStore.Images.Media.HEIGHT,
-                MediaStore.Images.Media.MIME_TYPE,
-                MediaStore.Images.Media.DATE_ADDED,
-                MediaStore.Images.Media.DATA
-            )
-            runCatching {
-                context.contentResolver.query(
-                    collection,
-                    projection,
-                    null,
-                    null,
-                    "${MediaStore.Images.Media.DATE_ADDED} DESC"
-                )?.use { cursor ->
-                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                    val titleCol = cursor.getColumnIndex(MediaStore.Images.Media.TITLE)
-                    val nameCol = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
-                    val sizeCol = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
-                    val widthCol = cursor.getColumnIndex(MediaStore.Images.Media.WIDTH)
-                    val heightCol = cursor.getColumnIndex(MediaStore.Images.Media.HEIGHT)
-                    val mimeCol = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
-                    val dateCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
-                    val dataCol = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
-
-                    while (cursor.moveToNext()) {
-                        val msId = cursor.getLong(idCol)
-                        val uriStr = ContentUris.withAppendedId(collection, msId).toString()
-                        val dataPath = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
-                        val displayName = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
-                        val title = (if (titleCol >= 0) cursor.getString(titleCol) else null)
-                            ?.takeIf { it.isNotBlank() }
-                            ?: displayName.substringBeforeLast('.').ifBlank { "Image $msId" }
-                        items.add(
-                            DownloadedMediaEntity(
-                                id = -msId.coerceAtLeast(1L),
-                                title = title,
-                                fileName = displayName.ifBlank { "$title.jpg" },
-                                filePath = dataPath,
-                                contentUri = uriStr,
-                                mediaType = "PHOTO",
-                                mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "image/*" else "image/*",
-                                sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L,
-                                width = if (widthCol >= 0) cursor.getInt(widthCol).coerceAtLeast(0) else 0,
-                                height = if (heightCol >= 0) cursor.getInt(heightCol).coerceAtLeast(0) else 0,
-                                isFavorite = false,
-                                addedAt = (if (dateCol >= 0) cursor.getLong(dateCol) else 0L) * 1000L
-                            )
-                        )
-                        if (!emittedInitialPreview && items.size == 90) {
-                            emittedInitialPreview = true
-                            emit(items.toList())
-                        }
-                    }
-                }
-            }
-        }
-
+        // Query videos FIRST (usually much fewer than photos) and emit immediately so videos appear instantly!
         if (hasVideoPermission) {
             val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -342,6 +287,7 @@ class MediaLibraryRepository(
                 MediaStore.Video.Media.HEIGHT,
                 MediaStore.Video.Media.MIME_TYPE,
                 MediaStore.Video.Media.DATE_ADDED,
+                MediaStore.Video.Media.DATE_MODIFIED,
                 MediaStore.Video.Media.DATA
             )
             runCatching {
@@ -350,7 +296,7 @@ class MediaLibraryRepository(
                     projection,
                     null,
                     null,
-                    "${MediaStore.Video.Media.DATE_ADDED} DESC"
+                    "${MediaStore.Video.Media.DATE_MODIFIED} DESC, ${MediaStore.Video.Media.DATE_ADDED} DESC"
                 )?.use { cursor ->
                     val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
                     val titleCol = cursor.getColumnIndex(MediaStore.Video.Media.TITLE)
@@ -361,6 +307,7 @@ class MediaLibraryRepository(
                     val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
                     val mimeCol = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
                     val dateCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
+                    val modCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
                     val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
 
                     var videoCount = 0
@@ -372,6 +319,8 @@ class MediaLibraryRepository(
                         val title = (if (titleCol >= 0) cursor.getString(titleCol) else null)
                             ?.takeIf { it.isNotBlank() }
                             ?: displayName.substringBeforeLast('.').ifBlank { "Video $msId" }
+                        val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol).coerceAtLeast(0L) else 0L
+                        val dateModified = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) else 0L
                         items.add(
                             DownloadedMediaEntity(
                                 id = -1_000_000_000L - msId.coerceAtLeast(1L),
@@ -386,13 +335,88 @@ class MediaLibraryRepository(
                                 width = if (widthCol >= 0) cursor.getInt(widthCol).coerceAtLeast(0) else 0,
                                 height = if (heightCol >= 0) cursor.getInt(heightCol).coerceAtLeast(0) else 0,
                                 isFavorite = false,
-                                addedAt = (if (dateCol >= 0) cursor.getLong(dateCol) else 0L) * 1000L
+                                addedAt = (if (dateAdded > 0L) dateAdded else dateModified) * 1000L
                             )
                         )
                         videoCount++
-                        if (!emittedInitialPreview && videoCount == 60) {
-                            emittedInitialPreview = true
+                        if (videoCount == 40) {
                             emit(items.toList())
+                        }
+                    }
+                }
+            }
+            if (items.isNotEmpty()) {
+                emit(items.toList())
+            }
+        }
+
+        if (hasImagesPermission) {
+            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
+            val projection = arrayOf(
+                MediaStore.Images.Media._ID,
+                MediaStore.Images.Media.TITLE,
+                MediaStore.Images.Media.DISPLAY_NAME,
+                MediaStore.Images.Media.SIZE,
+                MediaStore.Images.Media.WIDTH,
+                MediaStore.Images.Media.HEIGHT,
+                MediaStore.Images.Media.MIME_TYPE,
+                MediaStore.Images.Media.DATE_ADDED,
+                MediaStore.Images.Media.DATE_MODIFIED,
+                MediaStore.Images.Media.DATA
+            )
+            runCatching {
+                context.contentResolver.query(
+                    collection,
+                    projection,
+                    null,
+                    null,
+                    "${MediaStore.Images.Media.DATE_MODIFIED} DESC, ${MediaStore.Images.Media.DATE_ADDED} DESC"
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                    val titleCol = cursor.getColumnIndex(MediaStore.Images.Media.TITLE)
+                    val nameCol = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+                    val sizeCol = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
+                    val widthCol = cursor.getColumnIndex(MediaStore.Images.Media.WIDTH)
+                    val heightCol = cursor.getColumnIndex(MediaStore.Images.Media.HEIGHT)
+                    val mimeCol = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
+                    val dateCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
+                    val modCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+                    val dataCol = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
+
+                    var imageCount = 0
+                    while (cursor.moveToNext()) {
+                        val msId = cursor.getLong(idCol)
+                        val uriStr = ContentUris.withAppendedId(collection, msId).toString()
+                        val dataPath = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
+                        val displayName = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
+                        val title = (if (titleCol >= 0) cursor.getString(titleCol) else null)
+                            ?.takeIf { it.isNotBlank() }
+                            ?: displayName.substringBeforeLast('.').ifBlank { "Image $msId" }
+                        val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol).coerceAtLeast(0L) else 0L
+                        val dateModified = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) else 0L
+                        items.add(
+                            DownloadedMediaEntity(
+                                id = -msId.coerceAtLeast(1L),
+                                title = title,
+                                fileName = displayName.ifBlank { "$title.jpg" },
+                                filePath = dataPath,
+                                contentUri = uriStr,
+                                mediaType = "PHOTO",
+                                mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "image/*" else "image/*",
+                                sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L,
+                                width = if (widthCol >= 0) cursor.getInt(widthCol).coerceAtLeast(0) else 0,
+                                height = if (heightCol >= 0) cursor.getInt(heightCol).coerceAtLeast(0) else 0,
+                                isFavorite = false,
+                                addedAt = (if (dateAdded > 0L) dateAdded else dateModified) * 1000L
+                            )
+                        )
+                        imageCount++
+                        if (imageCount == 60) {
+                            emit(items.sortedByDescending { it.addedAt })
                         }
                     }
                 }

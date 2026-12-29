@@ -7,7 +7,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -112,6 +116,8 @@ import com.tkofficial.videodownloder.models.AnalyzedMedia
 import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.models.MediaFormatOption
 import com.tkofficial.videodownloder.models.UiState
+import com.tkofficial.videodownloder.ui.components.LiquidWaveFillLoader
+import com.tkofficial.videodownloder.ui.components.MorphingBlobLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.VaIconButton
@@ -644,36 +650,47 @@ private fun HomeSmartDownloaderSection(
 
         AnimatedVisibility(visible = analysisState !is UiState.Idle) {
             Column(modifier = Modifier.padding(top = 14.dp)) {
-                when (val st = analysisState) {
-                    UiState.Loading -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                            Text(stringResource(R.string.analyzing_link), style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    is UiState.Error -> {
-                        VaCard(
-                            contentPadding = PaddingValues(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = tokens.danger)
-                                Spacer(Modifier.width(8.dp))
-                                Text(st.message, color = tokens.danger, style = MaterialTheme.typography.bodyMedium)
+                AnimatedContent(
+                    targetState = analysisState,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "analysis_state_transition"
+                ) { st ->
+                    when (st) {
+                        UiState.Loading -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            ) {
+                                MorphingBlobLoader(size = 56.dp)
+                                Text(
+                                    stringResource(R.string.analyzing_link),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
                         }
+                        is UiState.Error -> {
+                            VaCard(
+                                contentPadding = PaddingValues(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = tokens.danger)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(st.message, color = tokens.danger, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                        is UiState.Success -> {
+                            AnalyzedMediaPreview(
+                                media = st.data,
+                                onDownloadOption = { opt -> viewModel.enqueueAnalyzedOption(st.data, opt, 0L) },
+                                onScheduleOption = { opt -> onScheduleOption(st.data, opt) }
+                            )
+                        }
+                        UiState.Idle -> {}
                     }
-                    is UiState.Success -> {
-                        AnalyzedMediaPreview(
-                            media = st.data,
-                            onDownloadOption = { opt -> viewModel.enqueueAnalyzedOption(st.data, opt, 0L) },
-                            onScheduleOption = { opt -> onScheduleOption(st.data, opt) }
-                        )
-                    }
-                    UiState.Idle -> {}
                 }
             }
         }
@@ -965,45 +982,53 @@ private fun DownloadItemCard(
 
     VaCard(lightweight = true, contentPadding = PaddingValues(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(tokens.elevatedSurface),
-                contentAlignment = Alignment.Center
-            ) {
-                if (item.status == "COMPLETED" && item.mediaType in setOf("IMAGE", "VIDEO")) {
-                    val itemContext = LocalContext.current
-                    val thumbModel = remember(item.localPath, item.id, item.mediaType) {
-                        ImageRequest.Builder(itemContext)
-                            .data(
-                                FastMediaThumb(
-                                    uriString = android.net.Uri.fromFile(File(item.localPath)).toString(),
-                                    filePath = item.localPath,
-                                    isVideo = item.mediaType == "VIDEO"
+            if (item.status == "DOWNLOADING") {
+                LiquidWaveFillLoader(
+                    progress = progress,
+                    size = 54.dp,
+                    showPercentBadge = true
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tokens.elevatedSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (item.status == "COMPLETED" && item.mediaType in setOf("IMAGE", "VIDEO")) {
+                        val itemContext = LocalContext.current
+                        val thumbModel = remember(item.localPath, item.id, item.mediaType) {
+                            ImageRequest.Builder(itemContext)
+                                .data(
+                                    FastMediaThumb(
+                                        uriString = android.net.Uri.fromFile(File(item.localPath)).toString(),
+                                        filePath = item.localPath,
+                                        isVideo = item.mediaType == "VIDEO"
+                                    )
                                 )
-                            )
-                            .size(200)
-                            .crossfade(false)
-                            .build()
+                                .size(200)
+                                .crossfade(false)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = thumbModel,
+                            contentDescription = item.fileName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when (item.mediaType) {
+                                "VIDEO" -> Icons.Rounded.VideoFile
+                                "AUDIO" -> Icons.Rounded.AudioFile
+                                "IMAGE" -> Icons.Rounded.Image
+                                else -> Icons.Rounded.Download
+                            },
+                            contentDescription = null,
+                            tint = tokens.iconTint
+                        )
                     }
-                    AsyncImage(
-                        model = thumbModel,
-                        contentDescription = item.fileName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = when (item.mediaType) {
-                            "VIDEO" -> Icons.Rounded.VideoFile
-                            "AUDIO" -> Icons.Rounded.AudioFile
-                            "IMAGE" -> Icons.Rounded.Image
-                            else -> Icons.Rounded.Download
-                        },
-                        contentDescription = null,
-                        tint = tokens.iconTint
-                    )
                 }
             }
             Spacer(Modifier.width(12.dp))

@@ -214,6 +214,30 @@ class ApiConfigManager(
             return builder.build().toString()
         }
 
+        fun detectPlatformSlot(targetUrl: String): com.tkofficial.videodownloder.models.ApiPlatformSlot {
+            val host = runCatching { URI(targetUrl.trim()).host.orEmpty().lowercase(Locale.US) }.getOrDefault("")
+            return when {
+                host.contains("tiktok.com") -> com.tkofficial.videodownloder.models.ApiPlatformSlot.TIKTOK
+                host.contains("youtube.com") || host == "youtu.be" || host.endsWith(".youtu.be") ->
+                    com.tkofficial.videodownloder.models.ApiPlatformSlot.YOUTUBE
+                host.contains("instagram.com") || host.contains("instagr.am") ->
+                    com.tkofficial.videodownloder.models.ApiPlatformSlot.INSTAGRAM
+                host.contains("facebook.com") || host.contains("fb.watch") || host == "fb.com" || host.endsWith(".fb.com") ->
+                    com.tkofficial.videodownloder.models.ApiPlatformSlot.FACEBOOK
+                host.contains("snapchat.com") || host.contains("snap.com") ->
+                    com.tkofficial.videodownloder.models.ApiPlatformSlot.SNAPCHAT
+                else -> com.tkofficial.videodownloder.models.ApiPlatformSlot.ALL_IN_ONE
+            }
+        }
+
+        /** Scrubs any api_key/token query params or Bearer tokens so raw secrets never appear in UI messages. */
+        fun maskSecretsInText(text: String): String {
+            return text
+                .replace(Regex("""([?&](?:api_key|apikey|key|token)=)[^&\s"'<>]+""", RegexOption.IGNORE_CASE), "$1***")
+                .replace(Regex("""(Bearer\s+)[^\s"'<>]+""", RegexOption.IGNORE_CASE), "$1***")
+                .replace(Regex("""sk_[a-zA-Z0-9_-]{8,}"""), "***")
+        }
+
         fun resolveDefaultConfig(assetConfig: MediaServiceFileConfig): MediaServiceFileConfig {
             return if (assetConfig.enabled && assetConfig.primaryEndpoint.isNotBlank()) {
                 assetConfig
@@ -279,7 +303,7 @@ class ApiConfigManager(
         if (invalid != null) {
             return@withContext ApiTestResult(
                 status = ApiConfigStatus.INVALID_CONFIG,
-                message = "Invalid Configuration: $invalid"
+                message = "Invalid Configuration"
             )
         }
 
@@ -332,7 +356,7 @@ class ApiConfigManager(
                                     (getResp.code == 404 && isJsonReply &&
                                         (lowerBody.contains("url") || lowerBody.contains("key_info") || lowerBody.contains("platform"))) -> {
                                     lastStatus = ApiConfigStatus.CONNECTED
-                                    lastError = "Connected / Ready ($host • HTTP ${getResp.code})"
+                                    lastError = "Connected / Ready • HTTP ${getResp.code}"
                                     true
                                 }
                                 getResp.code == 401 || getResp.code == 403 -> {
@@ -344,13 +368,13 @@ class ApiConfigManager(
                                     } else {
                                         "HTTP ${getResp.code}"
                                     }
-                                    lastError = "Authentication Failed ($detail at $host)"
+                                    lastError = "Authentication Failed ($detail)"
                                     stopEndpointRetries = true
                                     false
                                 }
                                 else -> {
                                     lastStatus = ApiConfigStatus.CONNECTION_FAILED
-                                    lastError = "API Connection Failed (HTTP ${getResp.code} at $host)"
+                                    lastError = "API Connection Failed (HTTP ${getResp.code})"
                                     false
                                 }
                             }
@@ -376,14 +400,14 @@ class ApiConfigManager(
                             headResp.isSuccessful || headResp.code == 405 -> {
                                 return@withContext ApiTestResult(
                                     status = ApiConfigStatus.CONNECTED,
-                                    message = "Connected / Ready ($host • HTTP ${headResp.code})",
+                                    message = "Connected / Ready • HTTP ${headResp.code}",
                                     activeEndpoint = endpoint,
                                     httpCode = headResp.code
                                 )
                             }
                             headResp.code == 401 || headResp.code == 403 -> {
                                 lastStatus = ApiConfigStatus.AUTH_FAILED
-                                lastError = "Authentication Failed (HTTP ${headResp.code} at $host)"
+                                lastError = "Authentication Failed (HTTP ${headResp.code})"
                                 stopEndpointRetries = true
                             }
                             headResp.code in listOf(400, 404, 415, 422, 501) -> {
@@ -402,14 +426,14 @@ class ApiConfigManager(
                                             ((postResp.code == 400 || postResp.code == 422) && isJsonReply) -> {
                                             return@withContext ApiTestResult(
                                                 status = ApiConfigStatus.CONNECTED,
-                                                message = "Connected / Ready ($host • HTTP ${postResp.code})",
+                                                message = "Connected / Ready • HTTP ${postResp.code}",
                                                 activeEndpoint = endpoint,
                                                 httpCode = postResp.code
                                             )
                                         }
                                         postResp.code == 401 || postResp.code == 403 -> {
                                             lastStatus = ApiConfigStatus.AUTH_FAILED
-                                            lastError = "Authentication Failed (HTTP ${postResp.code} at $host)"
+                                            lastError = "Authentication Failed (HTTP ${postResp.code})"
                                             stopEndpointRetries = true
                                         }
                                         postResp.code in listOf(404, 501) -> {
@@ -424,21 +448,21 @@ class ApiConfigManager(
                                         }
                                         else -> {
                                             lastStatus = ApiConfigStatus.CONNECTION_FAILED
-                                            lastError = "API Connection Failed (HTTP ${postResp.code} at $host)"
+                                            lastError = "API Connection Failed (HTTP ${postResp.code})"
                                         }
                                     }
                                 }
                             }
                             else -> {
                                 lastStatus = ApiConfigStatus.CONNECTION_FAILED
-                                lastError = "API Connection Failed (HTTP ${headResp.code} at $host)"
+                                lastError = "API Connection Failed (HTTP ${headResp.code})"
                             }
                         }
                     }
                 }
                 res.onFailure { err ->
                     lastStatus = ApiConfigStatus.CONNECTION_FAILED
-                    lastError = "API Connection Failed: ${err.localizedMessage ?: "Host unreachable"}"
+                    lastError = "API Connection Failed: ${maskSecretsInText(err.localizedMessage ?: "Host unreachable")}"
                 }
                 if (stopEndpointRetries) break
             }
@@ -446,7 +470,7 @@ class ApiConfigManager(
 
         ApiTestResult(
             status = lastStatus,
-            message = lastError,
+            message = maskSecretsInText(lastError),
             httpCode = lastCode
         )
     }

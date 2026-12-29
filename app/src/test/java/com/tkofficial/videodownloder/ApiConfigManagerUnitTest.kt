@@ -196,4 +196,55 @@ class ApiConfigManagerUnitTest {
         assertEquals("", ApiConfigManager.extractRawApiKey("https://example.com/?url=https://video.example.com"))
         assertEquals("", ApiConfigManager.extractRawApiKey("   "))
     }
+
+    @Test
+    fun `detectPlatformSlot identifies all six platforms and short links`() {
+        assertEquals(
+            com.tkofficial.videodownloder.models.ApiPlatformSlot.TIKTOK,
+            ApiConfigManager.detectPlatformSlot("https://vt.tiktok.com/ZStrYPWtA/")
+        )
+        assertEquals(
+            com.tkofficial.videodownloder.models.ApiPlatformSlot.TIKTOK,
+            ApiConfigManager.detectPlatformSlot("https://www.tiktok.com/@creator/video/123")
+        )
+        assertEquals(
+            com.tkofficial.videodownloder.models.ApiPlatformSlot.YOUTUBE,
+            ApiConfigManager.detectPlatformSlot("https://youtu.be/dQw4w9WgXcQ")
+        )
+        assertEquals(
+            com.tkofficial.videodownloder.models.ApiPlatformSlot.YOUTUBE,
+            ApiConfigManager.detectPlatformSlot("https://youtube.com/shorts/abc123")
+        )
+        assertEquals(
+            com.tkofficial.videodownloder.models.ApiPlatformSlot.INSTAGRAM,
+            ApiConfigManager.detectPlatformSlot("https://instagr.am/reel/xyz/")
+        )
+        assertEquals(
+            com.tkofficial.videodownloder.models.ApiPlatformSlot.FACEBOOK,
+            ApiConfigManager.detectPlatformSlot("https://www.facebook.com/share/r/sample/")
+        )
+        assertEquals(
+            com.tkofficial.videodownloder.models.ApiPlatformSlot.FACEBOOK,
+            ApiConfigManager.detectPlatformSlot("https://fb.watch/demo123/")
+        )
+        assertEquals(
+            com.tkofficial.videodownloder.models.ApiPlatformSlot.SNAPCHAT,
+            ApiConfigManager.detectPlatformSlot("https://www.snapchat.com/spotlight/W7_abc")
+        )
+        assertEquals(
+            com.tkofficial.videodownloder.models.ApiPlatformSlot.ALL_IN_ONE,
+            ApiConfigManager.detectPlatformSlot("https://example.org/watch/99")
+        )
+    }
+
+    @Test
+    fun `maskSecretsInText redacts query keys, bearer tokens, and secret prefixes`() {
+        val raw = "Failed calling https://worker.example.dev/?api_key=demo_secret_12345&url=https://x.com with Bearer tok_9876543210 and sk_live_abcdef123456"
+        val masked = ApiConfigManager.maskSecretsInText(raw)
+        assertFalse(masked.contains("demo_secret_12345"))
+        assertFalse(masked.contains("tok_9876543210"))
+        assertFalse(masked.contains("sk_live_abcdef123456"))
+        assertTrue(masked.contains("api_key=***"))
+        assertTrue(masked.contains("Bearer ***"))
+    }
 }

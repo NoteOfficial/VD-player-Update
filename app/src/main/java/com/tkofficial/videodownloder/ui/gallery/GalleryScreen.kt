@@ -15,6 +15,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -38,8 +39,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
+import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -99,6 +103,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.tkofficial.videodownloder.core.FastMediaThumb
@@ -106,6 +111,7 @@ import com.tkofficial.videodownloder.core.LocaleHelper
 import com.tkofficial.videodownloder.core.openAppDetailsSettings
 import com.tkofficial.videodownloder.database.AlbumEntity
 import com.tkofficial.videodownloder.database.DownloadedMediaEntity
+import com.tkofficial.videodownloder.ui.components.ScallopedStarburstLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.VaIconButton
@@ -171,6 +177,7 @@ fun GalleryScreen(
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
 
     var hasImgPerm by remember { mutableStateOf(LocaleHelper.hasImagesPermission(context)) }
     var hasVidPerm by remember { mutableStateOf(LocaleHelper.hasVideoPermission(context)) }
@@ -496,7 +503,19 @@ fun GalleryScreen(
         }
 
         // Media Grid / List
-        if (mediaList.isEmpty()) {
+        if (isLoading && mediaList.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                    ScallopedStarburstLoader(size = 68.dp)
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = stringResource(R.string.gallery_loading),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else if (mediaList.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                     Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = tokens.iconTint, modifier = Modifier.size(52.dp))
@@ -508,66 +527,85 @@ fun GalleryScreen(
                     )
                 }
             }
-        } else if (isGrid) {
-            val gridItemShape = remember(tokens.smallRadius) { RoundedCornerShape(tokens.smallRadius) }
-            val hasAnySelection = selectedIds.isNotEmpty()
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(gridColumns.coerceIn(2, 5)),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(mediaList, key = { it.id }, contentType = { it.mediaType }) { item ->
-                    val isSelected = selectedIds.contains(item.id)
-                    GalleryGridTile(
-                        item = item,
-                        gridColumns = gridColumns,
-                        isSelected = isSelected,
-                        hasAnySelection = hasAnySelection,
-                        gridItemShape = gridItemShape,
-                        showFileNames = showFileNames,
-                        onTileClick = {
-                            if (hasAnySelection) {
-                                viewModel.toggleSelection(item.id)
-                            } else if (item.mediaType == "VIDEO") {
-                                onPlayVideo(mediaPlayUri(item), item.title)
-                            } else {
-                                viewerItem = item
-                            }
-                        },
-                        onToggleSelection = { viewModel.toggleSelection(item.id) }
-                    )
-                }
-            }
         } else {
-            val listThumbShape = remember { RoundedCornerShape(10.dp) }
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(mediaList, key = { it.id }, contentType = { it.mediaType }) { item ->
-                    GalleryListItem(
-                        item = item,
-                        listThumbShape = listThumbShape,
-                        onOpen = {
-                            if (item.mediaType == "VIDEO") {
-                                onPlayVideo(mediaPlayUri(item), item.title)
-                            } else {
-                                viewerItem = item
-                            }
-                        },
-                        onToggleFavorite = { viewModel.toggleFavorite(item) },
-                        onShare = { viewModel.shareItem(item) }
-                    )
+            AnimatedContent(
+                targetState = isGrid,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "gallery_view_mode"
+            ) { gridMode ->
+                if (gridMode) {
+                    val gridItemShape = remember(tokens.smallRadius) { RoundedCornerShape(tokens.smallRadius) }
+                    val hasAnySelection = selectedIds.isNotEmpty()
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(gridColumns.coerceIn(2, 5)),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(mediaList, key = { it.id }, contentType = { it.mediaType }) { item ->
+                            val isSelected = selectedIds.contains(item.id)
+                            GalleryGridTile(
+                                item = item,
+                                gridColumns = gridColumns,
+                                isSelected = isSelected,
+                                hasAnySelection = hasAnySelection,
+                                gridItemShape = gridItemShape,
+                                showFileNames = showFileNames,
+                                onTileClick = {
+                                    if (hasAnySelection) {
+                                        viewModel.toggleSelection(item.id)
+                                    } else if (item.mediaType == "VIDEO") {
+                                        onPlayVideo(mediaPlayUri(item), item.title)
+                                    } else {
+                                        viewerItem = item
+                                    }
+                                },
+                                onToggleSelection = { viewModel.toggleSelection(item.id) }
+                            )
+                        }
+                    }
+                } else {
+                    val listThumbShape = remember { RoundedCornerShape(10.dp) }
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(mediaList, key = { it.id }, contentType = { it.mediaType }) { item ->
+                            GalleryListItem(
+                                item = item,
+                                listThumbShape = listThumbShape,
+                                onOpen = {
+                                    if (item.mediaType == "VIDEO") {
+                                        onPlayVideo(mediaPlayUri(item), item.title)
+                                    } else {
+                                        viewerItem = item
+                                    }
+                                },
+                                onToggleFavorite = { viewModel.toggleFavorite(item) },
+                                onShare = { viewModel.shareItem(item) }
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 
-    // Fullscreen Image Viewer with Pinch-to-Zoom & Actions
+    // Fullscreen Image Viewer with Pinch-to-Zoom, Double-Tap Zoom, Prev/Next & Actions
     viewerItem?.let { current ->
+        val photosList = remember(mediaList) { mediaList.filter { it.mediaType == "PHOTO" } }
+        val currentIdx = remember(photosList, current.id) { photosList.indexOfFirst { it.id == current.id } }
         FullscreenImageViewerDialog(
             item = current,
+            positionLabel = if (currentIdx >= 0 && photosList.size > 1) "${currentIdx + 1}/${photosList.size}" else null,
+            hasPrev = currentIdx > 0,
+            hasNext = currentIdx in 0 until (photosList.size - 1),
+            onPrev = {
+                if (currentIdx > 0) viewerItem = photosList[currentIdx - 1]
+            },
+            onNext = {
+                if (currentIdx in 0 until (photosList.size - 1)) viewerItem = photosList[currentIdx + 1]
+            },
             onDismiss = { viewerItem = null },
             onFavorite = {
                 viewModel.toggleFavorite(current)
@@ -740,6 +778,11 @@ fun GalleryScreen(
 @Composable
 private fun FullscreenImageViewerDialog(
     item: DownloadedMediaEntity,
+    positionLabel: String?,
+    hasPrev: Boolean,
+    hasNext: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
     onDismiss: () -> Unit,
     onFavorite: () -> Unit,
     onShare: () -> Unit,
@@ -749,8 +792,8 @@ private fun FullscreenImageViewerDialog(
     onDetails: () -> Unit,
     onDelete: () -> Unit
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    var scale by remember(item.id) { mutableFloatStateOf(1f) }
+    var offset by remember(item.id) { mutableStateOf(Offset.Zero) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -760,7 +803,19 @@ private fun FullscreenImageViewerDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .pointerInput(Unit) {
+                .pointerInput(item.id) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1.2f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.5f
+                            }
+                        }
+                    )
+                }
+                .pointerInput(item.id) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         scale = (scale * zoom).coerceIn(1f, 5f)
                         if (scale > 1f) {
@@ -776,12 +831,36 @@ private fun FullscreenImageViewerDialog(
                 ImageRequest.Builder(viewerContext)
                     .data(mediaViewerData(item))
                     .size(1920)
+                    .crossfade(true)
                     .build()
             }
-            AsyncImage(
+            SubcomposeAsyncImage(
                 model = viewerReq,
                 contentDescription = item.title,
                 contentScale = ContentScale.Fit,
+                loading = {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        ScallopedStarburstLoader(size = 64.dp)
+                    }
+                },
+                error = {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Rounded.BrokenImage,
+                                contentDescription = stringResource(R.string.image_load_error),
+                                tint = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.size(56.dp)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(R.string.image_load_error),
+                                color = Color.White.copy(alpha = 0.8f),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer(
@@ -792,6 +871,38 @@ private fun FullscreenImageViewerDialog(
                     )
             )
 
+            if (hasPrev) {
+                VaIconButton(
+                    onClick = onPrev,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 8.dp)
+                        .background(Color.Black.copy(alpha = 0.48f), RoundedCornerShape(50))
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.NavigateBefore,
+                        contentDescription = stringResource(R.string.image_prev_cd),
+                        tint = Color.White
+                    )
+                }
+            }
+
+            if (hasNext) {
+                VaIconButton(
+                    onClick = onNext,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 8.dp)
+                        .background(Color.Black.copy(alpha = 0.48f), RoundedCornerShape(50))
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.NavigateNext,
+                        contentDescription = stringResource(R.string.image_next_cd),
+                        tint = Color.White
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -801,7 +912,12 @@ private fun FullscreenImageViewerDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(item.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(item.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (positionLabel != null) {
+                        Text(positionLabel, color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
                 VaIconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.btn_close), tint = Color.White)
                 }

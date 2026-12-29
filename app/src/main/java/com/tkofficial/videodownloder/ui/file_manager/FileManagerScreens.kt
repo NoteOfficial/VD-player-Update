@@ -77,6 +77,7 @@ import kotlinx.coroutines.withContext
 import com.example.R
 import com.tkofficial.videodownloder.models.FileEntry
 import com.tkofficial.videodownloder.models.MediaCategory
+import com.tkofficial.videodownloder.ui.components.LiquidWaveFillLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.VaFolderCard
@@ -458,28 +459,61 @@ fun StorageAnalyzerScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            summary?.let { s ->
+            val activeSummary = summary
+            if (activeSummary == null) {
+                item {
+                    VaCard(highlighted = true) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            LiquidWaveFillLoader(
+                                progress = 0.52f,
+                                size = 96.dp,
+                                showPercentBadge = false,
+                                indeterminate = true
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = stringResource(R.string.storage_scanning),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+                }
+            } else {
+                val s = activeSummary
                 item {
                     VaCard(highlighted = true) {
                         Text(stringResource(R.string.storage_internal_title), style = MaterialTheme.typography.titleLarge)
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(12.dp))
                         val frac = if (s.totalBytes > 0L) (s.usedBytes.toFloat() / s.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
-                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(8.dp))
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            stringResource(
-                                R.string.storage_summary_line,
-                                FormatUtils.formatBytes(s.totalBytes),
-                                FormatUtils.formatBytes(s.usedBytes),
-                                FormatUtils.formatBytes(s.availableBytes)
-                            ),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(stringResource(R.string.storage_app_media, FormatUtils.formatBytes(s.appMediaBytes)), style = MaterialTheme.typography.labelLarge)
-                        Text(stringResource(R.string.storage_vault_enc, FormatUtils.formatBytes(s.vaultBytes)), style = MaterialTheme.typography.labelLarge)
-                        Text(stringResource(R.string.storage_app_cache, FormatUtils.formatBytes(s.cacheBytes)), style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            LiquidWaveFillLoader(
+                                progress = frac,
+                                size = 92.dp,
+                                showPercentBadge = true
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    stringResource(
+                                        R.string.storage_summary_line,
+                                        FormatUtils.formatBytes(s.totalBytes),
+                                        FormatUtils.formatBytes(s.usedBytes),
+                                        FormatUtils.formatBytes(s.availableBytes)
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(stringResource(R.string.storage_app_media, FormatUtils.formatBytes(s.appMediaBytes)), style = MaterialTheme.typography.labelLarge)
+                                Text(stringResource(R.string.storage_vault_enc, FormatUtils.formatBytes(s.vaultBytes)), style = MaterialTheme.typography.labelLarge)
+                                Text(stringResource(R.string.storage_app_cache, FormatUtils.formatBytes(s.cacheBytes)), style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
                         VaButton(onClick = { confirmClearCache = true }) { Text(stringResource(R.string.storage_clean_cache_btn, FormatUtils.formatBytes(s.cacheBytes))) }
                     }
                 }

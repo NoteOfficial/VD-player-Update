@@ -110,6 +110,7 @@ import com.tkofficial.videodownloder.core.FastMediaThumb
 import com.tkofficial.videodownloder.core.LocaleHelper
 import com.tkofficial.videodownloder.core.openAppDetailsSettings
 import com.tkofficial.videodownloder.models.DeviceMediaItem
+import com.tkofficial.videodownloder.ui.components.ScallopedStarburstLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.VaFolderCard
@@ -145,6 +146,8 @@ fun PlayerScreen(
     val filteredSongs by viewModel.filteredSongs.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isLoadingVideos by viewModel.isLoadingVideos.collectAsStateWithLifecycle()
+    val isLoadingSongs by viewModel.isLoadingSongs.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val audioPermission = remember { LocaleHelper.audioReadPermissionName() }
@@ -285,6 +288,7 @@ fun PlayerScreen(
                     folderMap = videoFolderMap,
                     selectedTab = videoTab,
                     hasVideoPerm = hasVideoPerm,
+                    isLoading = isLoadingVideos,
                     playlists = playlists.filter { it.mediaCategory == "VIDEO" },
                     onSelectTab = viewModel::selectVideoTab,
                     onRequestVideoPerm = { videoPermLauncher.launch(LocaleHelper.videoReadPermissions()) },
@@ -308,6 +312,7 @@ fun PlayerScreen(
                     groupMap = musicGroupMap,
                     selectedTab = musicTab,
                     hasAudioPerm = hasAudioPerm,
+                    isLoading = isLoadingSongs,
                     playlists = playlists.filter { it.mediaCategory == "AUDIO" },
                     currentPlayingUriFlow = viewModel.currentPlayingUri,
                     onRequestAudioPerm = { audioPermLauncher.launch(audioPermission) },
@@ -643,6 +648,7 @@ private fun VideoLibraryPane(
     folderMap: Map<String, List<DeviceMediaItem>>,
     selectedTab: VideoSubTab,
     hasVideoPerm: Boolean,
+    isLoading: Boolean,
     playlists: List<com.tkofficial.videodownloder.database.PlaylistEntity>,
     onSelectTab: (VideoSubTab) -> Unit,
     onRequestVideoPerm: () -> Unit,
@@ -767,7 +773,19 @@ private fun VideoLibraryPane(
                 label = "video_folder_transition"
             ) { folder ->
                 if (folder == null) {
-                    if (folderEntries.isEmpty()) {
+                    if (isLoading && folderEntries.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                ScallopedStarburstLoader(size = 64.dp)
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    stringResource(R.string.player_loading_videos),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else if (folderEntries.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
                                 stringResource(R.string.player_no_videos_found),
@@ -820,6 +838,18 @@ private fun VideoLibraryPane(
                             }
                         }
                     }
+                }
+            }
+        } else if (isLoading && filteredVideos.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ScallopedStarburstLoader(size = 64.dp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        stringResource(R.string.player_loading_videos),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         } else if (filteredVideos.isEmpty()) {
@@ -911,6 +941,7 @@ private fun MusicLibraryPane(
     groupMap: Map<String, List<DeviceMediaItem>>,
     selectedTab: MusicSubTab,
     hasAudioPerm: Boolean,
+    isLoading: Boolean,
     playlists: List<com.tkofficial.videodownloder.database.PlaylistEntity>,
     currentPlayingUriFlow: kotlinx.coroutines.flow.StateFlow<String>,
     onRequestAudioPerm: () -> Unit,
@@ -1087,6 +1118,18 @@ private fun MusicLibraryPane(
                             }
                         }
                     }
+                }
+            }
+        } else if (isLoading && filteredSongs.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ScallopedStarburstLoader(size = 64.dp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        stringResource(R.string.player_loading_songs),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         } else if (filteredSongs.isEmpty()) {

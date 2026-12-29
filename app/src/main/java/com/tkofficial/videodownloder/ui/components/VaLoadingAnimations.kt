@@ -1,0 +1,644 @@
+package com.tkofficial.videodownloder.ui.components
+
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.tkofficial.videodownloder.ui.themes.LocalVaTokens
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/**
+ * 1. Morphing Blob Loader
+ * Smooth, organic liquid morphing where edges undulate fluidly across layered translucent lobes.
+ */
+@Composable
+fun MorphingBlobLoader(
+    modifier: Modifier = Modifier,
+    size: Dp = 76.dp,
+    primaryColor: Color = LocalVaTokens.current.primaryAccent,
+    secondaryColor: Color = LocalVaTokens.current.secondaryAccent,
+    tertiaryColor: Color = LocalVaTokens.current.tertiaryAccent
+) {
+    val reduceMotion = LocalVaTokens.current.reduceMotion
+    val phase = if (reduceMotion) {
+        0.35f
+    } else {
+        val transition = rememberInfiniteTransition(label = "morphing_blob_loader")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "morphing_blob_phase"
+        )
+        value
+    }
+
+    val blobPathOuter = remember { Path() }
+    val blobPathMid = remember { Path() }
+    val blobPathInner = remember { Path() }
+
+    Canvas(modifier = modifier.size(size)) {
+        val center = Offset(this.size.width / 2f, this.size.height / 2f)
+        val baseRadius = this.size.minDimension * 0.34f
+
+        // Soft outer halo disc
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    secondaryColor.copy(alpha = 0.24f),
+                    primaryColor.copy(alpha = 0.06f),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = this.size.minDimension * 0.50f
+            ),
+            radius = this.size.minDimension * 0.50f,
+            center = center
+        )
+
+        // Far horizontal ghost lobe (organic liquid drift)
+        buildOrganicBlobPath(
+            path = blobPathOuter,
+            cx = center.x + sin(phase) * (baseRadius * 0.14f),
+            cy = center.y + cos(phase * 1.1f) * (baseRadius * 0.04f),
+            baseRadius = baseRadius * 1.06f,
+            amplitude = baseRadius * 0.15f,
+            lobes = 6,
+            phase = phase * 1.3f,
+            stretchX = 1.24f,
+            stretchY = 0.72f
+        )
+        drawPath(
+            path = blobPathOuter,
+            brush = Brush.linearGradient(
+                colors = listOf(primaryColor.copy(alpha = 0.26f), tertiaryColor.copy(alpha = 0.18f)),
+                start = Offset(0f, center.y),
+                end = Offset(this.size.width, center.y)
+            )
+        )
+
+        // Mid undulating layer
+        buildOrganicBlobPath(
+            path = blobPathMid,
+            cx = center.x - cos(phase * 0.9f) * (baseRadius * 0.08f),
+            cy = center.y + sin(phase * 0.8f) * (baseRadius * 0.05f),
+            baseRadius = baseRadius * 0.96f,
+            amplitude = baseRadius * 0.13f,
+            lobes = 7,
+            phase = -phase * 1.1f + 0.9f,
+            stretchX = 1.12f,
+            stretchY = 0.86f
+        )
+        drawPath(
+            path = blobPathMid,
+            brush = Brush.linearGradient(
+                colors = listOf(primaryColor.copy(alpha = 0.45f), secondaryColor.copy(alpha = 0.40f)),
+                start = Offset(center.x - baseRadius, center.y - baseRadius),
+                end = Offset(center.x + baseRadius, center.y + baseRadius)
+            )
+        )
+
+        // Foreground bright morphing core
+        buildOrganicBlobPath(
+            path = blobPathInner,
+            cx = center.x,
+            cy = center.y,
+            baseRadius = baseRadius * 0.80f,
+            amplitude = baseRadius * 0.12f,
+            lobes = 6,
+            phase = phase * 1.5f + 0.3f,
+            stretchX = 1.0f + sin(phase) * 0.06f,
+            stretchY = 1.0f + cos(phase) * 0.06f
+        )
+        drawPath(
+            path = blobPathInner,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    primaryColor.copy(alpha = 0.95f),
+                    secondaryColor.copy(alpha = 0.92f)
+                ),
+                start = Offset(center.x - baseRadius, center.y - baseRadius),
+                end = Offset(center.x + baseRadius, center.y + baseRadius)
+            )
+        )
+        drawPath(
+            path = blobPathInner,
+            brush = Brush.linearGradient(
+                colors = listOf(Color.White.copy(alpha = 0.55f), primaryColor.copy(alpha = 0.2f)),
+                start = Offset(center.x - baseRadius * 0.8f, center.y - baseRadius * 0.8f),
+                end = Offset(center.x + baseRadius * 0.8f, center.y + baseRadius * 0.8f)
+            ),
+            style = Stroke(width = (this.size.minDimension * 0.025f).coerceAtLeast(1.2f))
+        )
+    }
+}
+
+/**
+ * 2. Pulsing / Expanding Ripple Loader
+ * Circular pulse radiating outwards in soft, expanding concentric wave rings.
+ */
+@Composable
+fun PulsingRippleLoader(
+    modifier: Modifier = Modifier,
+    size: Dp = 56.dp,
+    primaryColor: Color = LocalVaTokens.current.primaryAccent,
+    secondaryColor: Color = LocalVaTokens.current.secondaryAccent
+) {
+    val reduceMotion = LocalVaTokens.current.reduceMotion
+    val progress = if (reduceMotion) {
+        0.5f
+    } else {
+        val transition = rememberInfiniteTransition(label = "pulsing_ripple_loader")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "pulsing_ripple_progress"
+        )
+        value
+    }
+
+    Canvas(modifier = modifier.size(size)) {
+        val center = Offset(this.size.width / 2f, this.size.height / 2f)
+        val maxRadius = this.size.minDimension * 0.48f
+        val minRadius = this.size.minDimension * 0.16f
+
+        val ringCount = 3
+        for (i in 0 until ringCount) {
+            val wave = (progress + i.toFloat() / ringCount) % 1f
+            val eased = 1f - (1f - wave) * (1f - wave)
+            val radius = minRadius + (maxRadius - minRadius) * eased
+            val alpha = (1f - eased).coerceIn(0f, 1f)
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        secondaryColor.copy(alpha = alpha * 0.28f),
+                        primaryColor.copy(alpha = alpha * 0.14f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = radius
+                ),
+                radius = radius,
+                center = center
+            )
+
+            drawCircle(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        primaryColor.copy(alpha = alpha * 0.85f),
+                        secondaryColor.copy(alpha = alpha * 0.7f)
+                    )
+                ),
+                radius = radius,
+                center = center,
+                style = Stroke(width = (this.size.minDimension * 0.04f).coerceAtLeast(1.2f))
+            )
+        }
+
+        // Center glowing orb
+        val orbPulse = if (reduceMotion) 1f else (0.94f + sin(progress * 2f * PI).toFloat() * 0.08f)
+        val orbRadius = minRadius * orbPulse
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.85f),
+                    primaryColor,
+                    secondaryColor
+                ),
+                center = Offset(center.x - orbRadius * 0.22f, center.y - orbRadius * 0.22f),
+                radius = orbRadius * 1.4f
+            ),
+            radius = orbRadius,
+            center = center
+        )
+    }
+}
+
+/**
+ * 3. Rotating Scalloped / Starburst Loader
+ * Rhythmic spinning of a scalloped, wavy rosette or gear ring with inner cutout.
+ */
+@Composable
+fun ScallopedStarburstLoader(
+    modifier: Modifier = Modifier,
+    size: Dp = 64.dp,
+    primaryColor: Color = LocalVaTokens.current.primaryAccent,
+    secondaryColor: Color = LocalVaTokens.current.secondaryAccent,
+    tertiaryColor: Color = LocalVaTokens.current.tertiaryAccent
+) {
+    val reduceMotion = LocalVaTokens.current.reduceMotion
+    val rotationDeg = if (reduceMotion) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "scalloped_starburst_loader")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "scalloped_starburst_rotation"
+        )
+        value
+    }
+
+    val rosettePath = remember { Path() }
+
+    Canvas(modifier = modifier.size(size)) {
+        val center = Offset(this.size.width / 2f, this.size.height / 2f)
+        val outerR = this.size.minDimension * 0.42f
+        val innerR = this.size.minDimension * 0.19f
+        val teeth = 14
+
+        // Soft ambient glow behind the rosette
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    secondaryColor.copy(alpha = 0.24f),
+                    primaryColor.copy(alpha = 0.08f),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = this.size.minDimension * 0.50f
+            ),
+            radius = this.size.minDimension * 0.50f,
+            center = center
+        )
+
+        rotate(degrees = rotationDeg, pivot = center) {
+            rosettePath.reset()
+            rosettePath.fillType = PathFillType.EvenOdd
+
+            appendScallopedRing(
+                path = rosettePath,
+                cx = center.x,
+                cy = center.y,
+                baseRadius = outerR,
+                amplitude = outerR * 0.105f,
+                lobes = teeth,
+                phase = 0f
+            )
+            appendScallopedRing(
+                path = rosettePath,
+                cx = center.x,
+                cy = center.y,
+                baseRadius = innerR,
+                amplitude = innerR * 0.09f,
+                lobes = teeth,
+                phase = (PI / teeth).toFloat()
+            )
+
+            drawPath(
+                path = rosettePath,
+                brush = Brush.sweepGradient(
+                    colors = listOf(
+                        primaryColor,
+                        secondaryColor,
+                        tertiaryColor,
+                        primaryColor
+                    ),
+                    center = center
+                )
+            )
+            drawPath(
+                path = rosettePath,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.52f),
+                        secondaryColor.copy(alpha = 0.35f)
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(this.size.width, this.size.height)
+                ),
+                style = Stroke(width = (this.size.minDimension * 0.025f).coerceAtLeast(1.2f))
+            )
+        }
+    }
+}
+
+/**
+ * 4. Liquid Wave Fill Loader
+ * Wave-like liquid filling smoothly inside a circular progress boundary with crest droplets & % badge.
+ */
+@Composable
+fun LiquidWaveFillLoader(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    size: Dp = 64.dp,
+    showPercentBadge: Boolean = true,
+    indeterminate: Boolean = false,
+    primaryColor: Color = LocalVaTokens.current.primaryAccent,
+    secondaryColor: Color = LocalVaTokens.current.secondaryAccent,
+    trackColor: Color = LocalVaTokens.current.elevatedSurface
+) {
+    val reduceMotion = LocalVaTokens.current.reduceMotion
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val animatedFill by animateFloatAsState(
+        targetValue = if (indeterminate) 0.52f else clampedProgress,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 420, easing = FastOutSlowInEasing),
+        label = "liquid_fill_level"
+    )
+
+    val wavePhase = if (reduceMotion) {
+        0.5f
+    } else {
+        val transition = rememberInfiniteTransition(label = "liquid_wave_loader")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "liquid_wave_phase"
+        )
+        value
+    }
+
+    val ringSweep by animateFloatAsState(
+        targetValue = if (indeterminate) 110f else animatedFill * 360f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 360),
+        label = "liquid_ring_sweep"
+    )
+
+    val clipCircle = remember { Path() }
+    val frontWave = remember { Path() }
+    val backWave = remember { Path() }
+
+    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val strokePx = (this.size.minDimension * 0.068f).coerceIn(2.5f, 8f)
+            val center = Offset(this.size.width / 2f, this.size.height / 2f)
+            val outerRadius = this.size.minDimension * 0.44f
+            val innerRadius = outerRadius - strokePx * 0.85f
+
+            // Background disc inside ring
+            drawCircle(
+                color = trackColor.copy(alpha = 0.65f),
+                radius = innerRadius,
+                center = center
+            )
+
+            // Outer ring track
+            drawCircle(
+                color = secondaryColor.copy(alpha = 0.24f),
+                radius = outerRadius,
+                center = center,
+                style = Stroke(width = strokePx)
+            )
+
+            // Clipped rising liquid wave
+            clipCircle.reset()
+            clipCircle.addOval(
+                Rect(
+                    left = center.x - innerRadius,
+                    top = center.y - innerRadius,
+                    right = center.x + innerRadius,
+                    bottom = center.y + innerRadius
+                )
+            )
+
+            val level = animatedFill.coerceIn(0.06f, 0.96f)
+            val waterTopY = center.y + innerRadius - (innerRadius * 2f * level)
+            val waveAmp = (innerRadius * 0.14f) * (1f - (level - 0.5f).let { it * it * 1.4f }).coerceAtLeast(0.35f)
+            val startX = center.x - innerRadius - 2f
+            val endX = center.x + innerRadius + 2f
+            val width = endX - startX
+            val steps = 32
+
+            clipPath(clipCircle) {
+                // Back secondary wave
+                backWave.reset()
+                backWave.moveTo(startX, center.y + innerRadius + 4f)
+                for (s in 0..steps) {
+                    val t = s.toFloat() / steps
+                    val x = startX + width * t
+                    val y = waterTopY + sin(t * 2f * PI.toFloat() + wavePhase + 1.6f) * (waveAmp * 0.85f)
+                    backWave.lineTo(x, y)
+                }
+                backWave.lineTo(endX, center.y + innerRadius + 4f)
+                backWave.close()
+                drawPath(
+                    path = backWave,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            secondaryColor.copy(alpha = 0.72f),
+                            primaryColor.copy(alpha = 0.65f)
+                        ),
+                        startY = waterTopY - waveAmp,
+                        endY = center.y + innerRadius
+                    )
+                )
+
+                // Front primary bright wave
+                frontWave.reset()
+                frontWave.moveTo(startX, center.y + innerRadius + 4f)
+                for (s in 0..steps) {
+                    val t = s.toFloat() / steps
+                    val x = startX + width * t
+                    val y = waterTopY + sin(t * 2.2f * PI.toFloat() - wavePhase) * waveAmp
+                    frontWave.lineTo(x, y)
+                }
+                frontWave.lineTo(endX, center.y + innerRadius + 4f)
+                frontWave.close()
+                drawPath(
+                    path = frontWave,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.45f),
+                            primaryColor.copy(alpha = 0.92f),
+                            secondaryColor.copy(alpha = 0.95f)
+                        ),
+                        startY = waterTopY - waveAmp,
+                        endY = center.y + innerRadius
+                    )
+                )
+
+                // Small crest droplets inside liquid dome
+                if (level in 0.16f..0.84f) {
+                    val dropletOffset = sin(wavePhase * 1.4f) * (innerRadius * 0.08f)
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.72f),
+                        radius = (innerRadius * 0.065f).coerceAtLeast(1.4f),
+                        center = Offset(
+                            center.x + innerRadius * 0.18f + dropletOffset,
+                            waterTopY - waveAmp * 1.15f
+                        )
+                    )
+                    drawCircle(
+                        color = primaryColor.copy(alpha = 0.85f),
+                        radius = (innerRadius * 0.045f).coerceAtLeast(1.1f),
+                        center = Offset(
+                            center.x - innerRadius * 0.22f - dropletOffset * 0.7f,
+                            waterTopY - waveAmp * 0.8f
+                        )
+                    )
+                }
+            }
+
+            // Active progress ring arc
+            val arcStart = if (indeterminate) (wavePhase * 180f / PI.toFloat()) - 90f else -90f
+            drawArc(
+                brush = Brush.sweepGradient(
+                    colors = listOf(primaryColor, secondaryColor, primaryColor),
+                    center = center
+                ),
+                startAngle = arcStart,
+                sweepAngle = ringSweep,
+                useCenter = false,
+                topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
+                size = androidx.compose.ui.geometry.Size(outerRadius * 2f, outerRadius * 2f),
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+        }
+
+        if (showPercentBadge && !indeterminate) {
+            val pct = (animatedFill * 100f).roundToInt().coerceIn(0, 100)
+            if (size >= 76.dp) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            shape = RoundedCornerShape(50)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = secondaryColor.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(50)
+                        )
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "$pct%",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            } else {
+                Text(
+                    text = "$pct%",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = if (size >= 52.dp) 11.sp else 9.sp
+                    ),
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
+
+private fun buildOrganicBlobPath(
+    path: Path,
+    cx: Float,
+    cy: Float,
+    baseRadius: Float,
+    amplitude: Float,
+    lobes: Int,
+    phase: Float,
+    stretchX: Float = 1f,
+    stretchY: Float = 1f
+) {
+    path.reset()
+    val segments = 72
+    val step = (2.0 * PI) / segments
+    val pts = Array(segments) { idx ->
+        val angle = idx * step
+        val wave = sin(angle * lobes + phase) * amplitude +
+            cos(angle * (lobes - 2) - phase * 0.7) * (amplitude * 0.35)
+        val r = baseRadius + wave.toFloat()
+        Offset(
+            x = cx + cos(angle).toFloat() * r * stretchX,
+            y = cy + sin(angle).toFloat() * r * stretchY
+        )
+    }
+
+    val startMid = Offset(
+        x = (pts.last().x + pts.first().x) / 2f,
+        y = (pts.last().y + pts.first().y) / 2f
+    )
+    path.moveTo(startMid.x, startMid.y)
+    for (i in pts.indices) {
+        val current = pts[i]
+        val next = pts[(i + 1) % pts.size]
+        val midX = (current.x + next.x) / 2f
+        val midY = (current.y + next.y) / 2f
+        path.quadraticTo(current.x, current.y, midX, midY)
+    }
+    path.close()
+}
+
+private fun appendScallopedRing(
+    path: Path,
+    cx: Float,
+    cy: Float,
+    baseRadius: Float,
+    amplitude: Float,
+    lobes: Int,
+    phase: Float
+) {
+    val segments = 96
+    val step = (2.0 * PI) / segments
+    val pts = Array(segments) { idx ->
+        val angle = idx * step
+        val r = baseRadius + sin(angle * lobes + phase).toFloat() * amplitude
+        Offset(
+            x = cx + cos(angle).toFloat() * r,
+            y = cy + sin(angle).toFloat() * r
+        )
+    }
+    path.moveTo(pts.first().x, pts.first().y)
+    for (i in 1 until pts.size) {
+        path.lineTo(pts[i].x, pts[i].y)
+    }
+    path.close()
+}

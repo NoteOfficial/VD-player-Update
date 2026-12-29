@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.tkofficial.videodownloder.core.DownloaderVaApp
+import com.tkofficial.videodownloder.core.FastMediaThumbFetcher
 import com.tkofficial.videodownloder.core.LocaleHelper
 import com.tkofficial.videodownloder.database.AlbumEntity
 import com.tkofficial.videodownloder.database.DownloadedMediaEntity
@@ -77,6 +78,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private val _hasVideoPermission = MutableStateFlow(false)
     private val _refreshTrigger = MutableStateFlow(0L)
     private val _rawDeviceMedia = MutableStateFlow<List<DownloadedMediaEntity>>(emptyList())
+    private val _isLoading = MutableStateFlow(false)
+    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     val albums: StateFlow<List<AlbumEntity>> = galleryDao.observeAlbums()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -160,6 +163,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
             }
                 .distinctUntilChanged()
                 .flatMapLatest { (imgPerm, vidPerm, _) ->
+                    _isLoading.value = imgPerm || vidPerm
                     mediaRepo.loadDeviceGalleryMediaFlow(
                         hasImagesPermission = imgPerm,
                         hasVideoPermission = vidPerm
@@ -167,6 +171,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 }
                 .collect { scanned ->
                     _rawDeviceMedia.value = scanned
+                    _isLoading.value = false
                 }
         }
     }
@@ -250,6 +255,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshMedia() {
+        FastMediaThumbFetcher.clearFailedCache()
+        _isLoading.value = _hasImagesPermission.value || _hasVideoPermission.value
         _refreshTrigger.value = System.currentTimeMillis()
     }
 

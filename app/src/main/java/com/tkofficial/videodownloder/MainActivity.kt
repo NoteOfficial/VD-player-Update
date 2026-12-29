@@ -17,6 +17,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
@@ -81,6 +83,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,7 +111,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -144,6 +149,7 @@ import com.tkofficial.videodownloder.navigation.VaultRoute
 import com.tkofficial.videodownloder.navigation.VideoPlaybackRoute
 import com.tkofficial.videodownloder.ui.browser.BrowserScreen
 import com.tkofficial.videodownloder.ui.browser.BrowserViewModel
+import com.tkofficial.videodownloder.ui.components.ScallopedStarburstLoader
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.VaIconButton
 import com.tkofficial.videodownloder.ui.components.VaOutlinedButton
@@ -277,6 +283,12 @@ class MainActivity : AppCompatActivity() {
                     highContrast = settings.highContrastLabels
                 ) {
                 val tokens = LocalVaTokens.current
+                val hostView = LocalView.current
+                SideEffect {
+                    val controller = WindowCompat.getInsetsController(window, hostView)
+                    controller.isAppearanceLightStatusBars = !tokens.isDark
+                    controller.isAppearanceLightNavigationBars = !tokens.isDark
+                }
                 val navController = rememberNavController()
                 val snackbarHostState = remember { SnackbarHostState() }
 
@@ -378,16 +390,24 @@ class MainActivity : AppCompatActivity() {
                                     navController = navController,
                                     startDestination = startRoute,
                                     enterTransition = {
-                                        fadeIn(tween(navAnimMs)) + slideInHorizontally(tween(navAnimMs)) { it / 14 }
+                                        fadeIn(tween(navAnimMs)) +
+                                            scaleIn(tween(navAnimMs), initialScale = if (tokens.reduceMotion) 1f else 0.985f) +
+                                            slideInHorizontally(tween(navAnimMs)) { if (tokens.reduceMotion) 0 else it / 16 }
                                     },
                                     exitTransition = {
-                                        fadeOut(tween(navAnimMs)) + slideOutHorizontally(tween(navAnimMs)) { -it / 18 }
+                                        fadeOut(tween(navAnimMs)) +
+                                            scaleOut(tween(navAnimMs), targetScale = if (tokens.reduceMotion) 1f else 0.985f) +
+                                            slideOutHorizontally(tween(navAnimMs)) { if (tokens.reduceMotion) 0 else -it / 20 }
                                     },
                                     popEnterTransition = {
-                                        fadeIn(tween(navAnimMs)) + slideInHorizontally(tween(navAnimMs)) { -it / 14 }
+                                        fadeIn(tween(navAnimMs)) +
+                                            scaleIn(tween(navAnimMs), initialScale = if (tokens.reduceMotion) 1f else 0.985f) +
+                                            slideInHorizontally(tween(navAnimMs)) { if (tokens.reduceMotion) 0 else -it / 16 }
                                     },
                                     popExitTransition = {
-                                        fadeOut(tween(navAnimMs)) + slideOutHorizontally(tween(navAnimMs)) { it / 18 }
+                                        fadeOut(tween(navAnimMs)) +
+                                            scaleOut(tween(navAnimMs), targetScale = if (tokens.reduceMotion) 1f else 0.985f) +
+                                            slideOutHorizontally(tween(navAnimMs)) { if (tokens.reduceMotion) 0 else it / 20 }
                                     },
                                     modifier = Modifier.fillMaxSize().padding(innerPadding)
                                 ) {
@@ -623,6 +643,8 @@ class MainActivity : AppCompatActivity() {
                                     style = MaterialTheme.typography.labelSmall,
                                     color = tokens.tertiaryAccent
                                 )
+                                Spacer(Modifier.height(24.dp))
+                                ScallopedStarburstLoader(size = 56.dp)
                             }
                         }
                     }

@@ -64,6 +64,10 @@ class FastMediaThumbFetcher(
         private val failedThumbCache: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
         private val writeCounter = AtomicInteger(0)
 
+        fun clearFailedCache() {
+            failedThumbCache.clear()
+        }
+
         private fun markFailed(cacheKey: String) {
             if (failedThumbCache.size >= MAX_NEGATIVE_CACHE) {
                 failedThumbCache.clear()
@@ -77,7 +81,7 @@ class FastMediaThumbFetcher(
             }
         }
 
-        private fun cacheFileName(key: String): String {
+        private fun cacheFileName(key: String, hasAlpha: Boolean = false): String {
             val md = MessageDigest.getInstance("SHA-1")
             val digest = md.digest(key.toByteArray(Charsets.UTF_8))
             val hex = StringBuilder(digest.size * 2)
@@ -86,7 +90,7 @@ class FastMediaThumbFetcher(
                 hex.append("0123456789abcdef"[v ushr 4])
                 hex.append("0123456789abcdef"[v and 0x0F])
             }
-            return "$hex.jpg"
+            return if (hasAlpha) "$hex.png" else "$hex.jpg"
         }
 
         private fun pruneDiskCacheIfNeeded(dir: File) {
@@ -111,14 +115,20 @@ class FastMediaThumbFetcher(
 
         val context = options.context
         val diskDir = thumbCacheDir(context)
-        val diskFile = File(diskDir, cacheFileName(cacheKey))
+        val jpgFile = File(diskDir, cacheFileName(cacheKey, hasAlpha = false))
+        val pngFile = File(diskDir, cacheFileName(cacheKey, hasAlpha = true))
+        val existingCache = when {
+            pngFile.exists() && pngFile.length() > 0L -> pngFile
+            jpgFile.exists() && jpgFile.length() > 0L -> jpgFile
+            else -> null
+        }
 
         // 0. Ultra-fast local thumbnail cache hit (<1ms, bypasses Binder IPC / MediaMetadataRetriever on scroll-back)
-        if (diskFile.exists() && diskFile.length() > 0L) {
+        if (existingCache != null) {
             val cachedOpts = BitmapFactory.Options().apply {
-                inPreferredConfig = Bitmap.Config.RGB_565
+                inPreferredConfig = if (existingCache === pngFile) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             }
-            val cachedBmp = runCatching { BitmapFactory.decodeFile(diskFile.absolutePath, cachedOpts) }.getOrNull()
+            val cachedBmp = runCatching { BitmapFactory.decodeFile(existingCache.absolutePath, cachedOpts) }.getOrNull()
             if (cachedBmp != null) {
                 return DrawableResult(
                     drawable = cachedBmp.toDrawable(context.resources),
@@ -126,7 +136,7 @@ class FastMediaThumbFetcher(
                     dataSource = DataSource.DISK
                 )
             } else {
-                diskFile.delete()
+                existingCache.delete()
             }
         }
 
@@ -139,7 +149,9 @@ class FastMediaThumbFetcher(
             // 1. OS MediaStore pre-cached thumbnail (API 29+)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 uri.scheme == "content" &&
-                uri.authority == "media"
+                uri.authority == "media" &&
+                !data.uriString.lowercase().endsWith(".png") &&
+                !data.filePath.lowercase().endsWith(".png")
             ) {
                 bitmap = try {
                     context.contentResolver.loadThumbnail(uri, Size(reqW, reqH), signal)
@@ -157,7 +169,7 @@ class FastMediaThumbFetcher(
                     bitmap = decodeSampledImageUri(context, Uri.parse(data.fallbackArtUri), reqW, reqH)
                 }
             } else {
-                // 2. Local file fast path (ThumbnailUtils for videos, subsampled RGB_565 for images)
+                // 2. Local file fast path (ThumbnailUtils for videos, ImageDecoder/subsampled for images)
                 if (bitmap == null) {
                     val localPath = data.filePath.ifBlank {
                         if (uri.scheme == "file") uri.path.orEmpty() else ""
@@ -168,7 +180,7 @@ class FastMediaThumbFetcher(
                             bitmap = if (data.isVideo) {
                                 decodeLocalVideoThumb(file, reqW, reqH, signal)
                             } else {
-                                decodeSampledImageFile(localPath, reqW, reqH)
+                                decodeSampledImageFile(file, reqW, reqH)
                             }
                         }
                     }
@@ -194,14 +206,21 @@ class FastMediaThumbFetcher(
                 throw IllegalStateException("Unable to decode thumbnail for ${data.uriString}")
             }
 
-            // Persist tiny thumbnail JPEG for zero-IPC scroll-back
+            val preserveAlpha = !data.isVideo && finalBitmap.hasAlpha()
+            val targetDiskFile = if (preserveAlpha) pngFile else jpgFile
+
+            // Persist tiny thumbnail for zero-IPC scroll-back
             if (!signal.isCanceled) {
                 runCatching {
-                    val tmp = File(diskDir, "${diskFile.name}.tmp")
+                    val tmp = File(diskDir, "${targetDiskFile.name}.tmp")
                     FileOutputStream(tmp).use { fos ->
-                        finalBitmap.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                        if (preserveAlpha) {
+                            finalBitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
+                        } else {
+                            finalBitmap.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                        }
                     }
-                    if (!tmp.renameTo(diskFile)) {
+                    if (!tmp.renameTo(targetDiskFile)) {
                         tmp.delete()
                     } else {
                         pruneDiskCacheIfNeeded(diskDir)
@@ -270,15 +289,27 @@ class FastMediaThumbFetcher(
         }
     }
 
-    private fun decodeSampledImageFile(path: String, reqW: Int, reqH: Int): Bitmap? {
+    private fun decodeSampledImageFile(file: File, reqW: Int, reqH: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decoded = runCatching {
+                val src = android.graphics.ImageDecoder.createSource(file)
+                android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    val target = computeTargetSize(info.size.width, info.size.height, reqW, reqH)
+                    decoder.setTargetSize(target.first, target.second)
+                }
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(path, bounds)
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val isPngOrWebp = file.extension.lowercase() in setOf("png", "webp", "gif")
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, reqW, reqH)
-                inPreferredConfig = Bitmap.Config.RGB_565
+                inPreferredConfig = if (isPngOrWebp) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             }
-            BitmapFactory.decodeFile(path, opts)
+            BitmapFactory.decodeFile(file.absolutePath, opts)
         }.getOrNull()
     }
 
@@ -288,6 +319,17 @@ class FastMediaThumbFetcher(
         reqW: Int,
         reqH: Int
     ): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decoded = runCatching {
+                val src = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+                android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    val target = computeTargetSize(info.size.width, info.size.height, reqW, reqH)
+                    decoder.setTargetSize(target.first, target.second)
+                }
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -295,12 +337,22 @@ class FastMediaThumbFetcher(
             }
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, reqW, reqH)
-                inPreferredConfig = Bitmap.Config.RGB_565
+                inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, opts)
             }
         }.getOrNull()
+    }
+
+    private fun computeTargetSize(rawW: Int, rawH: Int, reqW: Int, reqH: Int): Pair<Int, Int> {
+        if (rawW <= 0 || rawH <= 0) return reqW to reqH
+        val maxScale = maxOf(rawW.toFloat() / reqW.toFloat(), rawH.toFloat() / reqH.toFloat())
+        return if (maxScale > 1f) {
+            (rawW / maxScale).toInt().coerceAtLeast(1) to (rawH / maxScale).toInt().coerceAtLeast(1)
+        } else {
+            rawW to rawH
+        }
     }
 
     private fun computeInSampleSize(rawW: Int, rawH: Int, reqW: Int, reqH: Int): Int {

@@ -11,13 +11,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import com.tkofficial.videodownloder.network.CustomApiConfig
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -41,19 +44,30 @@ import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Api
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -96,12 +110,14 @@ import com.example.R
 import com.tkofficial.videodownloder.core.DeveloperIdentity
 import com.tkofficial.videodownloder.core.LocaleHelper
 import com.tkofficial.videodownloder.core.openAppDetailsSettings
+import com.tkofficial.videodownloder.models.ApiPlatformSlot
 import com.tkofficial.videodownloder.models.AppLanguage
 import com.tkofficial.videodownloder.models.AspectRatioMode
 import com.tkofficial.videodownloder.models.DecoderMode
+import com.tkofficial.videodownloder.models.PlatformApiCheckStatus
+import com.tkofficial.videodownloder.models.PlatformApiEntry
 import com.tkofficial.videodownloder.models.ThemePreset
-import com.tkofficial.videodownloder.network.ApiConfigManager
-import com.tkofficial.videodownloder.network.ApiConfigStatus
+import com.tkofficial.videodownloder.ui.components.PulsingRippleLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.VaIconButton
@@ -147,8 +163,8 @@ fun SettingsCenterScreen(
     val tokens = LocalVaTokens.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val statusMsg by viewModel.statusMessage.collectAsStateWithLifecycle()
-    val apiTestResult by viewModel.apiTestResult.collectAsStateWithLifecycle()
-    val isTestingApi by viewModel.isTestingApi.collectAsStateWithLifecycle()
+    val platformTestStates by viewModel.platformTestStates.collectAsStateWithLifecycle()
+    val isTestingAllApis by viewModel.isTestingAllApis.collectAsStateWithLifecycle()
     var activeSection by remember(initialSection) {
         mutableStateOf(SettingsSection.entries.firstOrNull { it.id == initialSection })
     }
@@ -557,250 +573,145 @@ fun SettingsCenterScreen(
                             )
                         }
 
-                        SettingsSection.API -> VaCard {
-                            var apiEnabled by remember(settings.apiEnabled) { mutableStateOf(settings.apiEnabled) }
-                            var userToggledApiOff by remember { mutableStateOf(false) }
-                            var primaryEndpoint by remember(settings.customExtractorEndpoint) { mutableStateOf(settings.customExtractorEndpoint) }
-                            var secondaryEndpoint by remember(settings.secondaryExtractorEndpoint) { mutableStateOf(settings.secondaryExtractorEndpoint) }
-                            var backupEndpoint by remember(settings.backupExtractorEndpoint) { mutableStateOf(settings.backupExtractorEndpoint) }
-                            var apiVersion by remember(settings.apiVersion) { mutableStateOf(settings.apiVersion) }
-                            var apiKey by remember { mutableStateOf("") }
-                            var clearSavedKey by remember { mutableStateOf(false) }
-                            var connectTimeout by remember(settings.connectTimeoutSeconds) { mutableStateOf(settings.connectTimeoutSeconds.toFloat()) }
-                            var requestTimeout by remember(settings.requestTimeoutSeconds) { mutableStateOf(settings.requestTimeoutSeconds.toFloat()) }
-                            var retryLimit by remember(settings.retryLimit) { mutableStateOf(settings.retryLimit.toFloat()) }
-                            var showAdvancedApi by remember { mutableStateOf(false) }
+                        SettingsSection.API -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            var expandedSlot by remember { mutableStateOf<ApiPlatformSlot?>(ApiPlatformSlot.ALL_IN_ONE) }
+                            var showBackupRow by remember { mutableStateOf(false) }
 
-                            val detectedFromLink = remember(primaryEndpoint) {
-                                ApiConfigManager.normalizeEndpointInput(primaryEndpoint).extractedApiKey
-                            }
-                            val hasStoredOrBuiltInKey = remember(settings.encryptedExtractorApiKey, primaryEndpoint, clearSavedKey) {
-                                !clearSavedKey && (
-                                    settings.encryptedExtractorApiKey.isNotBlank() ||
-                                        CustomApiConfig.effectiveApiKey().isNotBlank()
-                                    )
-                            }
-
-                            val liveStatus = apiTestResult?.status ?: ApiConfigManager.computeStaticStatus(
-                                settings.copy(
-                                    apiEnabled = apiEnabled,
-                                    customExtractorEndpoint = ApiConfigManager.normalizeEndpointInput(primaryEndpoint).baseUrl,
-                                    secondaryExtractorEndpoint = ApiConfigManager.normalizeEndpointInput(secondaryEndpoint).baseUrl,
-                                    backupExtractorEndpoint = ApiConfigManager.normalizeEndpointInput(backupEndpoint).baseUrl
-                                )
-                            )
-                            val chipColor = when (liveStatus) {
-                                ApiConfigStatus.CONNECTED, ApiConfigStatus.CONFIGURED_READY -> tokens.success
-                                ApiConfigStatus.NOT_CONFIGURED -> tokens.warning
-                                ApiConfigStatus.INVALID_CONFIG, ApiConfigStatus.CONNECTION_FAILED,
-                                ApiConfigStatus.AUTH_FAILED, ApiConfigStatus.DOWNLOAD_BLOCKED -> tokens.danger
-                            }
-                            val statusText = when (liveStatus) {
-                                ApiConfigStatus.NOT_CONFIGURED -> stringResource(R.string.api_status_not_configured)
-                                ApiConfigStatus.CONFIGURED_READY -> stringResource(R.string.api_status_ready)
-                                ApiConfigStatus.CONNECTED -> stringResource(R.string.api_status_connected)
-                                ApiConfigStatus.CONNECTION_FAILED -> stringResource(R.string.api_status_failed)
-                                ApiConfigStatus.INVALID_CONFIG -> stringResource(R.string.api_status_invalid)
-                                ApiConfigStatus.AUTH_FAILED -> stringResource(R.string.api_status_auth_failed)
-                                ApiConfigStatus.DOWNLOAD_BLOCKED -> stringResource(R.string.api_status_blocked)
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(stringResource(R.string.sec_api), style = MaterialTheme.typography.titleMedium)
-                                VaStatusChip(label = statusText, color = chipColor)
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                stringResource(R.string.set_api_desc),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            apiTestResult?.let { res ->
-                                Spacer(Modifier.height(6.dp))
-                                Text(res.message, style = MaterialTheme.typography.labelSmall, color = chipColor)
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            SettingSwitch(stringResource(R.string.api_enable_service), apiEnabled) { checked ->
-                                apiEnabled = checked
-                                userToggledApiOff = !checked
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            OutlinedTextField(
-                                value = primaryEndpoint,
-                                onValueChange = { nextVal ->
-                                    val wasBlank = primaryEndpoint.isBlank()
-                                    primaryEndpoint = nextVal
-                                    if (wasBlank && nextVal.isNotBlank() && !userToggledApiOff) {
-                                        apiEnabled = true
-                                    }
-                                    if (nextVal.contains("api_key=", ignoreCase = true)) {
-                                        clearSavedKey = false
-                                    }
-                                },
-                                label = { Text(stringResource(R.string.set_api_endpoint)) },
-                                placeholder = { Text("https://all-downloader-by.synaxbots.workers.dev/?api_key=...") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("api_primary_input")
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            when {
-                                !detectedFromLink.isNullOrBlank() -> Text(
-                                    text = stringResource(R.string.api_key_detected_badge),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.success
-                                )
-                                hasStoredOrBuiltInKey || apiKey.isNotBlank() -> Text(
-                                    text = stringResource(R.string.api_key_ready_badge),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.success
-                                )
-                                primaryEndpoint.isNotBlank() -> Text(
-                                    text = stringResource(R.string.api_key_missing_badge),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.warning
-                                )
-                            }
-                            val usesHttpWhileBlocked = !settings.allowCleartextHttp && listOf(
-                                primaryEndpoint, secondaryEndpoint, backupEndpoint
-                            ).any { it.trim().startsWith("http://", ignoreCase = true) }
-                            if (usesHttpWhileBlocked) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = stringResource(R.string.api_http_blocked_hint),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = tokens.warning
-                                )
-                            }
-
-                            Spacer(Modifier.height(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                VaButton(
-                                    onClick = {
-                                        viewModel.saveFullApiConfig(
-                                            enabled = apiEnabled || primaryEndpoint.isNotBlank(),
-                                            primary = primaryEndpoint,
-                                            secondary = secondaryEndpoint,
-                                            backup = backupEndpoint,
-                                            version = apiVersion,
-                                            rawApiKey = apiKey,
-                                            clearStoredKey = clearSavedKey,
-                                            connectTimeoutSec = connectTimeout.toInt(),
-                                            requestTimeoutSec = requestTimeout.toInt(),
-                                            retryLimit = retryLimit.toInt()
+                            val slotEntries = remember(settings.platformApis, settings.customExtractorEndpoint, settings.apiEnabled) {
+                                ApiPlatformSlot.entries.associateWith { slot ->
+                                    val stored = settings.platformApis[slot]
+                                    if (stored != null && stored.endpoint.isNotBlank()) {
+                                        stored
+                                    } else if (slot == ApiPlatformSlot.ALL_IN_ONE && settings.customExtractorEndpoint.isNotBlank()) {
+                                        PlatformApiEntry(
+                                            slot = slot.name,
+                                            enabled = settings.apiEnabled,
+                                            endpoint = settings.customExtractorEndpoint,
+                                            encryptedApiKey = settings.encryptedExtractorApiKey,
+                                            checkStatus = PlatformApiCheckStatus.UNKNOWN.name
                                         )
-                                        apiKey = ""
-                                    },
-                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
-                                ) {
-                                    Text(stringResource(R.string.set_api_save), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                VaOutlinedButton(
-                                    enabled = !isTestingApi,
-                                    onClick = {
-                                        viewModel.testApiConnection(
-                                            enabled = apiEnabled || primaryEndpoint.isNotBlank(),
-                                            primary = primaryEndpoint,
-                                            secondary = secondaryEndpoint,
-                                            backup = backupEndpoint,
-                                            version = apiVersion,
-                                            rawApiKey = apiKey,
-                                            connectTimeoutSec = connectTimeout.toInt(),
-                                            requestTimeoutSec = requestTimeout.toInt(),
-                                            retryLimit = retryLimit.toInt()
-                                        )
-                                    },
-                                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
-                                ) {
-                                    if (isTestingApi) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                     } else {
-                                        Text(stringResource(R.string.api_test_connection), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        null
                                     }
                                 }
                             }
 
-                            Spacer(Modifier.height(8.dp))
-                            TextButton(
-                                onClick = { showAdvancedApi = !showAdvancedApi },
-                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
-                            ) {
-                                Text(
-                                    stringResource(
-                                        if (showAdvancedApi) R.string.api_advanced_hide else R.string.api_advanced_show
+                            val connectedCount = remember(slotEntries) {
+                                slotEntries.values.count { entry ->
+                                    entry != null && entry.enabled && entry.endpoint.isNotBlank() &&
+                                        entry.checkStatus != PlatformApiCheckStatus.FAILED.name
+                                }
+                            }
+                            val overallConnected = connectedCount > 0
+                            val overallColor = if (overallConnected) tokens.success else tokens.danger
+
+                            // Header Summary Card — only green/red indicator, never raw keys/URLs
+                            VaCard(highlighted = true) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text(stringResource(R.string.api_hub_title), style = MaterialTheme.typography.titleLarge)
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            stringResource(R.string.api_hub_subtitle),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    ApiStatusPill(
+                                        connected = overallConnected,
+                                        connectedLabel = stringResource(R.string.api_indicator_connected),
+                                        notConnectedLabel = stringResource(R.string.api_indicator_not_connected)
                                     )
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                VaButton(
+                                    enabled = !isTestingAllApis,
+                                    onClick = viewModel::testAllPlatformApis,
+                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    if (isTestingAllApis) {
+                                        PulsingRippleLoader(size = 22.dp, primaryColor = tokens.cardSurface, secondaryColor = tokens.tertiaryAccent)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(stringResource(R.string.api_checking_status))
+                                    } else {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(stringResource(R.string.api_check_all_btn))
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    androidx.compose.foundation.layout.Box(
+                                        modifier = Modifier.size(8.dp).background(overallColor, CircleShape)
+                                    )
+                                    Text(
+                                        text = if (overallConnected) {
+                                            "${stringResource(R.string.api_indicator_connected)} ($connectedCount/${ApiPlatformSlot.entries.size})"
+                                        } else {
+                                            stringResource(R.string.api_indicator_not_connected)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = overallColor
+                                    )
+                                }
+                            }
+
+                            // 6 Separate Platform API Slot Cards
+                            ApiPlatformSlot.entries.forEach { slot ->
+                                val entry = slotEntries[slot]
+                                val isConfigured = entry != null && entry.endpoint.isNotBlank() && entry.enabled
+                                val isConnected = isConfigured && entry?.checkStatus != PlatformApiCheckStatus.FAILED.name
+                                val isTestingSlot = platformTestStates[slot] == true
+                                PlatformApiSlotCard(
+                                    slot = slot,
+                                    isConfigured = isConfigured,
+                                    isConnected = isConnected,
+                                    isExpanded = expandedSlot == slot,
+                                    isTesting = isTestingSlot,
+                                    onToggleExpand = {
+                                        expandedSlot = if (expandedSlot == slot) null else slot
+                                    },
+                                    onSave = { rawInput ->
+                                        viewModel.savePlatformApi(slot, rawInput)
+                                    },
+                                    onCheck = {
+                                        viewModel.testPlatformApi(slot)
+                                    },
+                                    onRemove = {
+                                        viewModel.clearPlatformApi(slot)
+                                    }
                                 )
                             }
 
-                            AnimatedVisibility(visible = showAdvancedApi) {
-                                Column {
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        stringResource(R.string.api_paths_hint),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = tokens.tertiaryAccent
+                            // Friendly User API Setup Tutorial Card
+                            ApiSetupTutorialCard()
+
+                            // Optional backup import/export row (collapsed, no internal paths shown)
+                            VaCard(lightweight = true) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clickable { showBackupRow = !showBackupRow },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(stringResource(R.string.api_backup_options), style = MaterialTheme.typography.titleMedium)
+                                    Icon(
+                                        if (showBackupRow) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = null,
+                                        tint = tokens.iconTint
                                     )
-                                    Spacer(Modifier.height(8.dp))
-                                    OutlinedTextField(
-                                        value = apiKey,
-                                        onValueChange = {
-                                            apiKey = it
-                                            if (it.isNotEmpty()) clearSavedKey = false
-                                        },
-                                        label = { Text(stringResource(R.string.set_api_key)) },
-                                        placeholder = {
-                                            if (settings.encryptedExtractorApiKey.isNotBlank() && !clearSavedKey) {
-                                                Text(stringResource(R.string.api_key_stored_hint))
-                                            }
-                                        },
-                                        visualTransformation = PasswordVisualTransformation(),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (settings.encryptedExtractorApiKey.isNotBlank()) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Checkbox(checked = clearSavedKey, onCheckedChange = { clearSavedKey = it })
-                                            Text(stringResource(R.string.api_clear_stored_key), style = MaterialTheme.typography.bodyMedium)
-                                        }
-                                    }
-                                    Spacer(Modifier.height(8.dp))
-                                    OutlinedTextField(
-                                        value = secondaryEndpoint,
-                                        onValueChange = { secondaryEndpoint = it },
-                                        label = { Text(stringResource(R.string.api_secondary_endpoint)) },
-                                        placeholder = { Text("https://api2.example.com/v1/resolve") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    OutlinedTextField(
-                                        value = backupEndpoint,
-                                        onValueChange = { backupEndpoint = it },
-                                        label = { Text(stringResource(R.string.api_backup_endpoint)) },
-                                        placeholder = { Text("https://backup.example.com/v1/resolve") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    OutlinedTextField(
-                                        value = apiVersion,
-                                        onValueChange = { apiVersion = it },
-                                        label = { Text(stringResource(R.string.api_version_label)) },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(stringResource(R.string.api_connect_timeout, connectTimeout.toInt()), style = MaterialTheme.typography.labelLarge)
-                                    Slider(value = connectTimeout, valueRange = 5f..60f, onValueChange = { connectTimeout = it })
-                                    Text(stringResource(R.string.set_request_timeout, requestTimeout.toInt()), style = MaterialTheme.typography.labelLarge)
-                                    Slider(value = requestTimeout, valueRange = 10f..120f, onValueChange = { requestTimeout = it })
-                                    Text(stringResource(R.string.api_retry_limit, retryLimit.toInt()), style = MaterialTheme.typography.labelLarge)
-                                    Slider(value = retryLimit, valueRange = 0f..5f, steps = 4, onValueChange = { retryLimit = it })
-                                    Spacer(Modifier.height(8.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                }
+                                AnimatedVisibility(visible = showBackupRow) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                                    ) {
                                         VaOutlinedButton(
                                             onClick = { apiImportLauncher.launch(arrayOf("application/json")) },
                                             modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
@@ -808,22 +719,11 @@ fun SettingsCenterScreen(
                                             Text(stringResource(R.string.api_import_json), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         VaOutlinedButton(
-                                            onClick = { apiExportLauncher.launch("app_settings.json") },
+                                            onClick = { apiExportLauncher.launch("vd_api_backup.json") },
                                             modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
                                         ) {
                                             Text(stringResource(R.string.api_export_json), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
-                                    }
-                                    Spacer(Modifier.height(8.dp))
-                                    VaOutlinedButton(
-                                        onClick = {
-                                            clearSavedKey = false
-                                            apiKey = ""
-                                            viewModel.resetApiConfigToDefaults()
-                                        },
-                                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
-                                    ) {
-                                        Text(stringResource(R.string.api_reset_defaults))
                                     }
                                 }
                             }
@@ -1076,3 +976,190 @@ private fun SettingSwitch(label: String, checked: Boolean, onCheckedChange: (Boo
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+@Composable
+private fun ApiStatusPill(
+    connected: Boolean,
+    connectedLabel: String,
+    notConnectedLabel: String
+) {
+    val tokens = LocalVaTokens.current
+    val color = if (connected) tokens.success else tokens.danger
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .background(color.copy(alpha = 0.14f), CircleShape)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .size(9.dp)
+                .background(color, CircleShape)
+        )
+        Text(
+            text = if (connected) connectedLabel else notConnectedLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun PlatformApiSlotCard(
+    slot: ApiPlatformSlot,
+    isConfigured: Boolean,
+    isConnected: Boolean,
+    isExpanded: Boolean,
+    isTesting: Boolean,
+    onToggleExpand: () -> Unit,
+    onSave: (String) -> Unit,
+    onCheck: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val tokens = LocalVaTokens.current
+    var draftInput by remember(slot) { mutableStateOf("") }
+    val slotIcon = when (slot) {
+        ApiPlatformSlot.ALL_IN_ONE -> Icons.Rounded.Public
+        ApiPlatformSlot.TIKTOK -> Icons.Rounded.MusicNote
+        ApiPlatformSlot.YOUTUBE -> Icons.Rounded.PlayCircle
+        ApiPlatformSlot.INSTAGRAM -> Icons.Rounded.CameraAlt
+        ApiPlatformSlot.FACEBOOK -> Icons.Rounded.ThumbUp
+        ApiPlatformSlot.SNAPCHAT -> Icons.Rounded.ChatBubbleOutline
+    }
+
+    VaCard(
+        lightweight = true,
+        modifier = Modifier.fillMaxWidth().animateContentSize()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clickable(onClick = onToggleExpand),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
+            ) {
+                Icon(slotIcon, contentDescription = null, tint = tokens.iconTint, modifier = Modifier.size(22.dp))
+                Text(
+                    text = stringResource(slot.labelRes),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (isTesting) {
+                    PulsingRippleLoader(size = 24.dp)
+                } else {
+                    ApiStatusPill(
+                        connected = isConnected,
+                        connectedLabel = stringResource(R.string.api_indicator_connected),
+                        notConnectedLabel = stringResource(R.string.api_indicator_not_connected)
+                    )
+                }
+                Icon(
+                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = isExpanded) {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                OutlinedTextField(
+                    value = draftInput,
+                    onValueChange = { draftInput = it },
+                    label = { Text(stringResource(R.string.api_input_label)) },
+                    placeholder = {
+                        Text(
+                            stringResource(
+                                if (isConfigured) R.string.api_saved_securely_hint else R.string.api_input_placeholder
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("api_slot_input_${slot.name.lowercase()}")
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VaButton(
+                        enabled = draftInput.isNotBlank(),
+                        onClick = {
+                            onSave(draftInput)
+                            draftInput = ""
+                        },
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text(stringResource(R.string.set_api_save), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    VaOutlinedButton(
+                        enabled = isConfigured && !isTesting,
+                        onClick = onCheck,
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        if (isTesting) {
+                            PulsingRippleLoader(size = 20.dp)
+                        } else {
+                            Text(stringResource(R.string.api_check_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (isConfigured) {
+                        VaIconButton(
+                            onClick = onRemove,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.api_remove_btn),
+                                tint = tokens.danger
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApiSetupTutorialCard() {
+    val tokens = LocalVaTokens.current
+    VaCard(lightweight = true) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Rounded.HelpOutline, contentDescription = null, tint = tokens.primaryAccent)
+            Text(stringResource(R.string.api_tutorial_title), style = MaterialTheme.typography.titleMedium)
+        }
+        Spacer(Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.api_tutorial_step_1), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.api_tutorial_step_2), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.api_tutorial_step_3), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.api_tutorial_step_4), style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Rounded.Lock, contentDescription = null, tint = tokens.success, modifier = Modifier.size(16.dp))
+            Text(
+                stringResource(R.string.api_tutorial_privacy_note),
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.success
+            )
+        }
+    }
+}
+

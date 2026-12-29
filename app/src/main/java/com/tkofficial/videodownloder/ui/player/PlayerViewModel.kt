@@ -12,6 +12,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.MoreExecutors
 import com.tkofficial.videodownloder.core.DownloaderVaApp
+import com.tkofficial.videodownloder.core.FastMediaThumbFetcher
 import com.tkofficial.videodownloder.data.AppSettings
 import com.tkofficial.videodownloder.database.PlaylistEntity
 import com.tkofficial.videodownloder.database.PlaylistItemEntity
@@ -114,6 +115,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _songs = MutableStateFlow<List<DeviceMediaItem>>(emptyList())
     val songs: StateFlow<List<DeviceMediaItem>> = _songs.asStateFlow()
+
+    private val _isLoadingVideos = MutableStateFlow(false)
+    val isLoadingVideos: StateFlow<Boolean> = _isLoadingVideos.asStateFlow()
+
+    private val _isLoadingSongs = MutableStateFlow(false)
+    val isLoadingSongs: StateFlow<Boolean> = _isLoadingSongs.asStateFlow()
 
     val videoFolderMap: StateFlow<Map<String, List<DeviceMediaItem>>> = _videos
         .map { list ->
@@ -219,6 +226,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
                 .distinctUntilChanged()
                 .flatMapLatest { (vidPerm, folders, pickedVid) ->
+                    _isLoadingVideos.value = true
                     flow {
                         emit(
                             mediaRepo.loadRawVideos(
@@ -231,6 +239,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 .collect { loaded ->
                     _rawVideos.value = loaded
+                    _isLoadingVideos.value = false
                 }
         }
 
@@ -263,6 +272,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
                 .distinctUntilChanged()
                 .flatMapLatest { (perm, picked) ->
+                    _isLoadingSongs.value = true
                     flow {
                         emit(
                             mediaRepo.loadRawAudio(
@@ -274,6 +284,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 .collect { loaded ->
                     _rawSongs.value = loaded
+                    _isLoadingSongs.value = false
                 }
         }
 
@@ -300,6 +311,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun refreshLibraries() {
+        FastMediaThumbFetcher.clearFailedCache()
+        _isLoadingVideos.value = true
+        _isLoadingSongs.value = true
         _refreshTrigger.value = System.currentTimeMillis()
     }
 
