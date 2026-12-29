@@ -354,11 +354,16 @@
     <string name="set_save_history">ব্রাউজিং ইতিহাস সংরক্ষণ</string>
     <string name="set_allow_http">ক্লিয়ারটেক্সট HTTP অনুমতি দিন (অনিরাপদ)</string>
     <string name="set_request_timeout">রিকোয়েস্ট টাইমআউট: %1$d সে.</string>
-    <string name="set_api_desc">ঐচ্ছিক অনুমোদিত HTTPS এক্সট্র্যাকশন এন্ডপয়েন্ট কনফিগার করুন। টোকেন অ্যান্ড্রয়েড কীস্টোর দিয়ে এনক্রিপ্ট করে সংরক্ষণ করা হয়।</string>
+    <string name="set_api_desc">শুধু নিচে আপনার API লিংক (?api_key=… সহ) পেস্ট করে সেভ করুন — আর কিছু লাগবে না।</string>
     <string name="api_paths_hint">কোড ও APK লোকেশন: CustomApiConfig.kt (DEX: com.tkofficial.videodownloder.network.CustomApiConfig) অথবা assets/configuration/app_settings.json</string>
-    <string name="set_api_endpoint">HTTPS এক্সট্র্যাক্টর এন্ডপয়েন্ট লিংক</string>
-    <string name="set_api_key">Bearer API কী (ঐচ্ছিক)</string>
-    <string name="set_api_save">এনক্রিপ্ট ও API সংরক্ষণ</string>
+    <string name="set_api_endpoint">API লিংক</string>
+    <string name="set_api_key">আলাদা API কী (ঐচ্ছিক)</string>
+    <string name="set_api_save">সেভ ও চালু করুন</string>
+    <string name="api_key_ready_badge">API কী চালু ও প্রস্তুত আছে</string>
+    <string name="api_key_detected_badge">লিংক থেকে API কী শনাক্ত হয়েছে</string>
+    <string name="api_key_missing_badge">API কী নেই — ?api_key=… সহ লিংক পেস্ট করুন</string>
+    <string name="api_advanced_show">অ্যাডভান্সড অপশন</string>
+    <string name="api_advanced_hide">অ্যাডভান্সড অপশন লুকান</string>
     <string name="set_hide_recents">রিসেন্ট সুইচারে কনটেন্ট লুকান</string>
     <string name="set_autolock_timeout">ভল্ট অটো-লক সময়: %1$d সে.</string>
     <string name="set_storage_desc">মোট/ব্যবহৃত স্থান, বড় ফাইল, ডুপ্লিকেট এবং ক্যাশ পরিষ্কার করতে স্টোরেজ বিশ্লেষক খুলুন।</string>

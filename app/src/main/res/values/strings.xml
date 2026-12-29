@@ -367,11 +367,16 @@
     <string name="set_save_history">Save Browsing History</string>
     <string name="set_allow_http">Allow Cleartext HTTP (Not Recommended)</string>
     <string name="set_request_timeout">Request Timeout: %1$ds</string>
-    <string name="set_api_desc">Configure an optional authorized HTTPS extraction endpoint. Tokens are encrypted via Android Keystore before saving.</string>
+    <string name="set_api_desc">Just paste your API link below (with ?api_key=…) and tap Save. No extra setup needed.</string>
     <string name="api_paths_hint">Code &amp; APK Paths: CustomApiConfig.kt (DEX: com.tkofficial.videodownloder.network.CustomApiConfig) or assets/configuration/app_settings.json</string>
-    <string name="set_api_endpoint">HTTPS Extractor Endpoint URL</string>
-    <string name="set_api_key">Bearer API Key (Optional)</string>
-    <string name="set_api_save">Encrypt &amp; Save API Config</string>
+    <string name="set_api_endpoint">API Link</string>
+    <string name="set_api_key">Separate API Key (Optional)</string>
+    <string name="set_api_save">Save &amp; Activate</string>
+    <string name="api_key_ready_badge">API Key active &amp; ready</string>
+    <string name="api_key_detected_badge">API Key detected from pasted link</string>
+    <string name="api_key_missing_badge">API Key missing — paste link with ?api_key=…</string>
+    <string name="api_advanced_show">Advanced Options</string>
+    <string name="api_advanced_hide">Hide Advanced Options</string>
     <string name="set_hide_recents">Hide Content in Recents Switcher</string>
     <string name="set_autolock_timeout">Auto-Lock Vault Timeout: %1$ds</string>
     <string name="set_storage_desc">Open Storage Analyzer to inspect total/used space, large files, duplicates, and safe cache cleanup.</string>

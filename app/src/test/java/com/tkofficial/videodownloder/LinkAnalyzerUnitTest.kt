@@ -398,4 +398,40 @@ class LinkAnalyzerUnitTest {
         assertTrue(capturedUrl.contains("url=https%3A%2F%2Fwww.facebook.com%2Fshare%2Fr%2Ftarget%2F"))
         assertFalse(capturedUrl.contains("old.example.com"))
     }
+
+    @Test
+    fun `parseExtractorJson parses Synax TikTok payload with proxy video and mp3 streams`() {
+        val tiktokJson = """
+            {
+              "ok": true,
+              "platform": "tiktok",
+              "title": "Trending Map Timeline Video Editing",
+              "thumb": "https://p19.tiktokcdn.example.com/thumb.jpg",
+              "nowatermark": "https://all-downloader-by.synaxbots.workers.dev/proxy?media=abc",
+              "hd": "https://all-downloader-by.synaxbots.workers.dev/proxy?media=abc",
+              "watermark": "https://all-downloader-by.synaxbots.workers.dev/proxy?media=wm",
+              "mp3": "https://all-downloader-by.synaxbots.workers.dev/proxy?media=aud",
+              "mp3_title": "original sound - Nova Ai",
+              "duration": 34
+            }
+        """.trimIndent()
+
+        val outcome = analyzer.parseExtractorJson(
+            rawJson = tiktokJson,
+            endpoint = "https://all-downloader-by.synaxbots.workers.dev/",
+            targetUrl = "https://vt.tiktok.com/ZStrYPWtA/",
+            allowHttp = false
+        )
+        assertNull(outcome.errorReason)
+        val media = outcome.media
+        assertNotNull(media)
+        assertEquals("Trending Map Timeline Video Editing", media!!.title)
+        assertEquals("https://p19.tiktokcdn.example.com/thumb.jpg", media.thumbnailUrl)
+        assertEquals(34_000L, media.durationMs)
+        assertEquals(3, media.options.size)
+        assertEquals("video/mp4", media.options[0].mimeType)
+        assertEquals("video/mp4", media.options[1].mimeType)
+        assertEquals("audio/mpeg", media.options[2].mimeType)
+        assertEquals("original sound - Nova Ai", media.options[2].label)
+    }
 }

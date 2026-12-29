@@ -354,11 +354,16 @@
     <string name="set_save_history">حفظ سجل التصفح</string>
     <string name="set_allow_http">السماح بروابط HTTP غير المشفرة</string>
     <string name="set_request_timeout">مهلة الاتصال: %1$d ث</string>
-    <string name="set_api_desc">أضف رابط استخراج HTTPS مخصص وموثق. تُشفّر المفاتيح عبر Android Keystore قبل الحفظ.</string>
+    <string name="set_api_desc">فقط الصق رابط API أدناه (متضمنًا ?api_key=…) واضغط حفظ.</string>
     <string name="api_paths_hint">مسارات الكود و APK: ملف CustomApiConfig.kt (DEX: com.tkofficial.videodownloder.network.CustomApiConfig) أو assets/configuration/app_settings.json</string>
-    <string name="set_api_endpoint">رابط نقطة HTTPS المخصصة</string>
-    <string name="set_api_key">مفتاح Bearer API (اختياري)</string>
-    <string name="set_api_save">تشفير وحفظ إعدادات API</string>
+    <string name="set_api_endpoint">رابط API</string>
+    <string name="set_api_key">مفتاح API منفصل (اختياري)</string>
+    <string name="set_api_save">حفظ وتفعيل</string>
+    <string name="api_key_ready_badge">مفتاح API نشط وجاهز</string>
+    <string name="api_key_detected_badge">تم اكتشاف مفتاح API من الرابط</string>
+    <string name="api_key_missing_badge">مفتاح API مفقود — الصق رابطًا يحتوي على ?api_key=…</string>
+    <string name="api_advanced_show">خيارات متقدمة</string>
+    <string name="api_advanced_hide">إخفاء الخيارات المتقدمة</string>
     <string name="set_hide_recents">إخفاء المحتوى في شاشة التطبيقات الأخيرة</string>
     <string name="set_autolock_timeout">مهلة قفل الخزنة تلقائيًا: %1$d ث</string>
     <string name="set_storage_desc">افتح محلل التخزين لفحص المساحة والملفات الكبيرة والتكرارات وتنظيف الذاكرة المؤقتة.</string>

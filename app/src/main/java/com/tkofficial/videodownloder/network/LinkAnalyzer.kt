@@ -253,11 +253,18 @@ class LinkAnalyzer(
                     val obj = tolerantJson.parseToJsonElement(rawBody) as? JsonObject
                     extractErrorMessage(obj)
                 }.getOrNull()
+                val hint = if (apiMsg?.contains("missing api_key", ignoreCase = true) == true ||
+                    apiMsg?.contains("invalid api_key", ignoreCase = true) == true
+                ) {
+                    " — Profile → Settings → API Management এ ?api_key=... সহ API লিংক দিন।"
+                } else {
+                    ""
+                }
                 return ExtractorOutcome(
                     errorReason = if (!apiMsg.isNullOrBlank()) {
-                        "Authentication Failed: $apiMsg (HTTP $statusCode)"
+                        "Authentication Failed: $apiMsg (HTTP $statusCode)$hint"
                     } else {
-                        "Authentication Failed (HTTP $statusCode)"
+                        "Authentication Failed (HTTP $statusCode)$hint"
                     },
                     isAuthFailure = true
                 )
@@ -443,9 +450,9 @@ class LinkAnalyzer(
         // Single-URL & quality-specific keys at unwrapped or root level
         // (Supports Cobalt, Synax Workers all-in-one, TikWM, and custom REST extractors)
         val singleUrlKeys = listOf(
-            "hdUrl", "hd_url", "mediaUrl", "media_url",
+            "nowatermark", "no_watermark", "hdUrl", "hd_url", "hd", "mediaUrl", "media_url",
             "url", "downloadUrl", "download_url", "videoUrl", "video_url",
-            "nwmplay", "play", "wmplay",
+            "nwmplay", "play", "watermark", "wmplay",
             "streamUrl", "stream_url", "link", "file", "href"
         )
         for (obj in searchObjects) {
@@ -465,7 +472,18 @@ class LinkAnalyzer(
                     rawCandidateUrl = hdUrl,
                     label = "HD Video",
                     quality = explicitQuality ?: "HD",
-                    mimeHint = baseMime,
+                    mimeHint = baseMime ?: "video/mp4",
+                    sizeBytes = size
+                )
+            }
+
+            val noWatermarkUrl = firstNonBlankStr(obj, "nowatermark", "no_watermark", "nwmplay")
+            if (noWatermarkUrl != null && noWatermarkUrl.startsWith("http", ignoreCase = true)) {
+                addOptionIfValid(
+                    rawCandidateUrl = noWatermarkUrl,
+                    label = "No Watermark Video",
+                    quality = explicitQuality ?: "HD No WM",
+                    mimeHint = baseMime ?: "video/mp4",
                     sizeBytes = size
                 )
             }
@@ -514,16 +532,43 @@ class LinkAnalyzer(
                 )
             }
 
-            // Separate audioUrl/audio/music string field
-            val audioDirect = firstNonBlankStr(obj, "audioUrl", "audio_url", "audio", "music")
+            val watermarkUrl = firstNonBlankStr(obj, "watermark", "wmplay")
+            if (watermarkUrl != null && watermarkUrl.startsWith("http", ignoreCase = true)) {
+                addOptionIfValid(
+                    rawCandidateUrl = watermarkUrl,
+                    label = "Standard Video (Watermark)",
+                    quality = "SD",
+                    mimeHint = baseMime ?: "video/mp4",
+                    sizeBytes = -1L
+                )
+            }
+
+            // Separate audioUrl/audio/music/mp3 string field
+            val audioDirect = firstNonBlankStr(obj, "audioUrl", "audio_url", "mp3", "mp3_url", "audio", "music")
             if (audioDirect != null && audioDirect.startsWith("http", ignoreCase = true)) {
                 addOptionIfValid(
                     rawCandidateUrl = audioDirect,
-                    label = "Audio Track",
-                    quality = "Audio",
+                    label = firstNonBlankStr(obj, "mp3_title") ?: "Audio Track (MP3)",
+                    quality = "MP3 Audio",
                     mimeHint = "audio/mpeg",
                     sizeBytes = -1L
                 )
+            }
+
+            // Slideshow images array (TikTok photo posts / Instagram carousels)
+            val imagesArr = obj["images"] as? JsonArray
+            imagesArr?.forEachIndexed { idx, imgElem ->
+                val imgUrl = (imgElem as? JsonPrimitive)?.contentOrNull
+                    ?: (imgElem as? JsonObject)?.let { firstNonBlankStr(it, "url", "src", "image") }
+                if (!imgUrl.isNullOrBlank()) {
+                    addOptionIfValid(
+                        rawCandidateUrl = imgUrl,
+                        label = "Image ${idx + 1}",
+                        quality = "Image",
+                        mimeHint = "image/jpeg",
+                        sizeBytes = -1L
+                    )
+                }
             }
         }
 
