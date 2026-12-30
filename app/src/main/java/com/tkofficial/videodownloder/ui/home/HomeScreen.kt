@@ -115,7 +115,7 @@ import com.tkofficial.videodownloder.models.AnalyzedMedia
 import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.models.MediaFormatOption
 import com.tkofficial.videodownloder.models.UiState
-import com.tkofficial.videodownloder.ui.components.LiquidWaveFillLoader
+import com.tkofficial.videodownloder.ui.components.OrbitalAuroraLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.WaveLineAnalysisLoader
@@ -559,7 +559,6 @@ private fun HomeSmartDownloaderSection(
     val analysisStatusText by viewModel.analysisStatusText.collectAsStateWithLifecycle()
     val isBatchProcessing by viewModel.isBatchProcessing.collectAsStateWithLifecycle()
     val isEnqueuing by viewModel.isEnqueuing.collectAsStateWithLifecycle()
-    val activeDownloads by viewModel.activeDownloads.collectAsStateWithLifecycle()
 
     VaCard(highlighted = true) {
         Row(
@@ -694,40 +693,49 @@ private fun HomeSmartDownloaderSection(
             }
         }
 
-        // Live animated download indicator directly inside the downloader card
-        val downloadingItems = remember(activeDownloads) {
-            activeDownloads.filter { it.status == "DOWNLOADING" || it.status == "QUEUED" }
+        // Live animated download indicator isolated in its own composable so typing/buttons don't recompose
+        LiveDownloadWaveBanner(viewModel = viewModel, isEnqueuing = isEnqueuing)
+    }
+}
+
+@Composable
+private fun LiveDownloadWaveBanner(
+    viewModel: HomeViewModel,
+    isEnqueuing: Boolean
+) {
+    val activeDownloads by viewModel.activeDownloads.collectAsStateWithLifecycle()
+    val downloadingItems = remember(activeDownloads) {
+        activeDownloads.filter { it.status == "DOWNLOADING" || it.status == "QUEUED" }
+    }
+    AnimatedVisibility(visible = isEnqueuing || downloadingItems.isNotEmpty()) {
+        val totalKnown = downloadingItems.filter { it.totalBytes > 0L }
+        val aggregateProgress = if (totalKnown.isNotEmpty()) {
+            val dlSum = totalKnown.sumOf { it.downloadedBytes.coerceAtLeast(0L) }.toFloat()
+            val totSum = totalKnown.sumOf { it.totalBytes }.toFloat().coerceAtLeast(1f)
+            (dlSum / totSum).coerceIn(0.05f, 1f)
+        } else {
+            0.28f
         }
-        AnimatedVisibility(visible = isEnqueuing || downloadingItems.isNotEmpty()) {
-            val totalKnown = downloadingItems.filter { it.totalBytes > 0L }
-            val aggregateProgress = if (totalKnown.isNotEmpty()) {
-                val dlSum = totalKnown.sumOf { it.downloadedBytes.coerceAtLeast(0L) }.toFloat()
-                val totSum = totalKnown.sumOf { it.totalBytes }.toFloat().coerceAtLeast(1f)
-                (dlSum / totSum).coerceIn(0.05f, 1f)
-            } else {
-                0.28f
+        val totalSpeed = downloadingItems.sumOf { it.speedBytesPerSec.coerceAtLeast(0L) }
+        val bannerText = when {
+            isEnqueuing && downloadingItems.isEmpty() -> stringResource(R.string.download_starting_anim)
+            downloadingItems.size == 1 -> {
+                val only = downloadingItems.first()
+                val spd = if (only.speedBytesPerSec > 0L) " • ${FormatUtils.formatSpeed(only.speedBytesPerSec)}" else ""
+                "${FormatUtils.cleanDisplayTitle(only.title, only.fileName).take(26)}$spd"
             }
-            val totalSpeed = downloadingItems.sumOf { it.speedBytesPerSec.coerceAtLeast(0L) }
-            val bannerText = when {
-                isEnqueuing && downloadingItems.isEmpty() -> stringResource(R.string.download_starting_anim)
-                downloadingItems.size == 1 -> {
-                    val only = downloadingItems.first()
-                    val spd = if (only.speedBytesPerSec > 0L) " • ${FormatUtils.formatSpeed(only.speedBytesPerSec)}" else ""
-                    "${FormatUtils.cleanDisplayTitle(only.title, only.fileName).take(26)}$spd"
-                }
-                else -> stringResource(
-                    R.string.download_active_banner,
-                    downloadingItems.size,
-                    FormatUtils.formatSpeed(totalSpeed)
-                )
-            }
-            Column(modifier = Modifier.padding(top = 12.dp)) {
-                WaveLineAnalysisLoader(
-                    progress = aggregateProgress,
-                    statusText = bannerText,
-                    modifier = Modifier.fillMaxWidth().testTag("live_download_wave_banner")
-                )
-            }
+            else -> stringResource(
+                R.string.download_active_banner,
+                downloadingItems.size,
+                FormatUtils.formatSpeed(totalSpeed)
+            )
+        }
+        Column(modifier = Modifier.padding(top = 12.dp)) {
+            WaveLineAnalysisLoader(
+                progress = aggregateProgress,
+                statusText = bannerText,
+                modifier = Modifier.fillMaxWidth().testTag("live_download_wave_banner")
+            )
         }
     }
 }
@@ -1021,11 +1029,14 @@ private fun DownloadItemCard(
     VaCard(lightweight = true, contentPadding = PaddingValues(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (item.status == "DOWNLOADING") {
-                LiquidWaveFillLoader(
-                    progress = progress,
-                    size = 54.dp,
-                    showPercentBadge = true
-                )
+                Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+                    OrbitalAuroraLoader(size = 48.dp)
+                    Text(
+                        text = "$percentInt%",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             } else {
                 Box(
                     modifier = Modifier

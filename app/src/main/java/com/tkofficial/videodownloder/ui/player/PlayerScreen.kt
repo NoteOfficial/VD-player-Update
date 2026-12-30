@@ -111,7 +111,7 @@ import com.tkofficial.videodownloder.core.FastMediaThumb
 import com.tkofficial.videodownloder.core.LocaleHelper
 import com.tkofficial.videodownloder.core.openAppDetailsSettings
 import com.tkofficial.videodownloder.models.DeviceMediaItem
-import com.tkofficial.videodownloder.ui.components.ScallopedStarburstLoader
+import com.tkofficial.videodownloder.ui.components.OrbitalAuroraLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.VaFolderCard
@@ -795,7 +795,7 @@ private fun VideoLibraryPane(
                     if (isLoading && folderEntries.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                ScallopedStarburstLoader(size = 64.dp)
+                                OrbitalAuroraLoader(size = 56.dp)
                                 Spacer(Modifier.height(12.dp))
                                 Text(
                                     stringResource(R.string.player_loading_videos),
@@ -862,7 +862,7 @@ private fun VideoLibraryPane(
         } else if (isLoading && filteredVideos.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    ScallopedStarburstLoader(size = 64.dp)
+                    OrbitalAuroraLoader(size = 56.dp)
                     Spacer(Modifier.height(12.dp))
                     Text(
                         stringResource(R.string.player_loading_videos),
@@ -1148,7 +1148,7 @@ private fun MusicLibraryPane(
         } else if (isLoading && filteredSongs.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    ScallopedStarburstLoader(size = 64.dp)
+                    OrbitalAuroraLoader(size = 56.dp)
                     Spacer(Modifier.height(12.dp))
                     Text(
                         stringResource(R.string.player_loading_songs),

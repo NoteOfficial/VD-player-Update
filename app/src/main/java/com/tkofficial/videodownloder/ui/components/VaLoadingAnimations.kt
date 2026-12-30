@@ -260,6 +260,143 @@ fun PulsingRippleLoader(
 }
 
 /**
+ * 2b. Orbital Aurora Loader
+ * Sleek, zero-allocation GPU-accelerated dual counter-rotating arcs with a soft glowing bead
+ * and gentle pulsing core dot. Designed for silky 60fps splash and active loading states.
+ */
+@Composable
+fun OrbitalAuroraLoader(
+    modifier: Modifier = Modifier,
+    size: Dp = 56.dp,
+    primaryColor: Color = LocalVaTokens.current.primaryAccent,
+    secondaryColor: Color = LocalVaTokens.current.secondaryAccent,
+    tertiaryColor: Color = LocalVaTokens.current.tertiaryAccent
+) {
+    val reduceMotion = LocalVaTokens.current.reduceMotion
+    val angleDeg: Float
+    val pulse: Float
+    if (reduceMotion) {
+        angleDeg = 35f
+        pulse = 1f
+    } else {
+        val transition = rememberInfiniteTransition(label = "orbital_aurora_loader")
+        val rot by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "orbital_aurora_rot"
+        )
+        val breathe by transition.animateFloat(
+            initialValue = 0.78f,
+            targetValue = 1.15f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "orbital_aurora_pulse"
+        )
+        angleDeg = rot
+        pulse = breathe
+    }
+
+    val outerBrush = remember(primaryColor, secondaryColor, tertiaryColor) {
+        Brush.sweepGradient(
+            colors = listOf(
+                Color.Transparent,
+                primaryColor.copy(alpha = 0.18f),
+                primaryColor,
+                tertiaryColor,
+                Color.Transparent
+            )
+        )
+    }
+    val innerBrush = remember(secondaryColor, tertiaryColor) {
+        Brush.sweepGradient(
+            colors = listOf(
+                Color.Transparent,
+                secondaryColor.copy(alpha = 0.2f),
+                secondaryColor,
+                tertiaryColor.copy(alpha = 0.9f),
+                Color.Transparent
+            )
+        )
+    }
+
+    Canvas(modifier = modifier.size(size)) {
+        val minDim = this.size.minDimension
+        val center = Offset(this.size.width / 2f, this.size.height / 2f)
+        val outerR = minDim * 0.42f
+        val innerR = minDim * 0.28f
+        val outerStroke = (minDim * 0.068f).coerceAtLeast(2.4f)
+        val innerStroke = (minDim * 0.052f).coerceAtLeast(2f)
+
+        // Subtle static track ring
+        drawCircle(
+            color = primaryColor.copy(alpha = 0.12f),
+            radius = outerR,
+            center = center,
+            style = Stroke(width = outerStroke * 0.75f)
+        )
+
+        // Outer forward-rotating glowing arc + leading bead
+        rotate(degrees = angleDeg, pivot = center) {
+            drawArc(
+                brush = outerBrush,
+                startAngle = 0f,
+                sweepAngle = 240f,
+                useCenter = false,
+                topLeft = Offset(center.x - outerR, center.y - outerR),
+                size = androidx.compose.ui.geometry.Size(outerR * 2f, outerR * 2f),
+                style = Stroke(width = outerStroke, cap = StrokeCap.Round)
+            )
+            // Head beacon at 240°
+            val headRad = (240.0 * PI / 180.0)
+            val hx = center.x + cos(headRad).toFloat() * outerR
+            val hy = center.y + sin(headRad).toFloat() * outerR
+            drawCircle(
+                color = tertiaryColor.copy(alpha = 0.35f),
+                radius = outerStroke * 1.45f,
+                center = Offset(hx, hy)
+            )
+            drawCircle(
+                color = Color.White,
+                radius = outerStroke * 0.62f,
+                center = Offset(hx, hy)
+            )
+        }
+
+        // Inner counter-rotating aurora arc
+        rotate(degrees = -angleDeg * 1.35f, pivot = center) {
+            drawArc(
+                brush = innerBrush,
+                startAngle = 40f,
+                sweepAngle = 190f,
+                useCenter = false,
+                topLeft = Offset(center.x - innerR, center.y - innerR),
+                size = androidx.compose.ui.geometry.Size(innerR * 2f, innerR * 2f),
+                style = Stroke(width = innerStroke, cap = StrokeCap.Round)
+            )
+        }
+
+        // Soft pulsing center core
+        val coreR = minDim * 0.085f * pulse
+        drawCircle(
+            color = primaryColor.copy(alpha = 0.28f),
+            radius = coreR * 1.9f,
+            center = center
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.92f),
+            radius = coreR,
+            center = center
+        )
+    }
+}
+
+/**
  * 3. Rotating Scalloped / Starburst Loader
  * Rhythmic spinning of a scalloped, wavy rosette or gear ring with inner cutout.
  */
@@ -591,31 +728,43 @@ private fun buildOrganicBlobPath(
     stretchY: Float = 1f
 ) {
     path.reset()
-    val segments = 72
+    val segments = 36
     val step = (2.0 * PI) / segments
-    val pts = Array(segments) { idx ->
+    var firstX = 0f
+    var firstY = 0f
+    var prevX = 0f
+    var prevY = 0f
+    var startMidX = 0f
+    var startMidY = 0f
+
+    for (idx in 0 until segments) {
         val angle = idx * step
         val wave = sin(angle * lobes + phase) * amplitude +
             cos(angle * (lobes - 2) - phase * 0.7) * (amplitude * 0.35)
         val r = baseRadius + wave.toFloat()
-        Offset(
-            x = cx + cos(angle).toFloat() * r * stretchX,
-            y = cy + sin(angle).toFloat() * r * stretchY
-        )
+        val x = cx + cos(angle).toFloat() * r * stretchX
+        val y = cy + sin(angle).toFloat() * r * stretchY
+        if (idx == 0) {
+            firstX = x
+            firstY = y
+            val lastAngle = (segments - 1) * step
+            val lastWave = sin(lastAngle * lobes + phase) * amplitude +
+                cos(lastAngle * (lobes - 2) - phase * 0.7) * (amplitude * 0.35)
+            val lastR = baseRadius + lastWave.toFloat()
+            val lastX = cx + cos(lastAngle).toFloat() * lastR * stretchX
+            val lastY = cy + sin(lastAngle).toFloat() * lastR * stretchY
+            startMidX = (lastX + firstX) / 2f
+            startMidY = (lastY + firstY) / 2f
+            path.moveTo(startMidX, startMidY)
+        } else {
+            val midX = (prevX + x) / 2f
+            val midY = (prevY + y) / 2f
+            path.quadraticTo(prevX, prevY, midX, midY)
+        }
+        prevX = x
+        prevY = y
     }
-
-    val startMid = Offset(
-        x = (pts.last().x + pts.first().x) / 2f,
-        y = (pts.last().y + pts.first().y) / 2f
-    )
-    path.moveTo(startMid.x, startMid.y)
-    for (i in pts.indices) {
-        val current = pts[i]
-        val next = pts[(i + 1) % pts.size]
-        val midX = (current.x + next.x) / 2f
-        val midY = (current.y + next.y) / 2f
-        path.quadraticTo(current.x, current.y, midX, midY)
-    }
+    path.quadraticTo(prevX, prevY, startMidX, startMidY)
     path.close()
 }
 
@@ -628,19 +777,14 @@ private fun appendScallopedRing(
     lobes: Int,
     phase: Float
 ) {
-    val segments = 96
+    val segments = 56
     val step = (2.0 * PI) / segments
-    val pts = Array(segments) { idx ->
+    for (idx in 0 until segments) {
         val angle = idx * step
         val r = baseRadius + sin(angle * lobes + phase).toFloat() * amplitude
-        Offset(
-            x = cx + cos(angle).toFloat() * r,
-            y = cy + sin(angle).toFloat() * r
-        )
-    }
-    path.moveTo(pts.first().x, pts.first().y)
-    for (i in 1 until pts.size) {
-        path.lineTo(pts[i].x, pts[i].y)
+        val x = cx + cos(angle).toFloat() * r
+        val y = cy + sin(angle).toFloat() * r
+        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     path.close()
 }
@@ -703,10 +847,10 @@ fun WaveLineAnalysisLoader(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left edge animated logo emblem (dual pulsing ring + rotating starburst)
+        // Left edge animated logo emblem (zero-allocation Orbital Aurora loader)
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp)) {
-            ScallopedStarburstLoader(
-                size = 42.dp,
+            OrbitalAuroraLoader(
+                size = 40.dp,
                 primaryColor = primaryColor,
                 secondaryColor = secondaryColor,
                 tertiaryColor = tertiaryColor
@@ -760,7 +904,7 @@ fun WaveLineAnalysisLoader(
                 val h = this.size.height
                 val midY = h / 2f
                 val amp = h * 0.28f
-                val steps = 48
+                val steps = 28
                 val fillX = (w * animatedProgress.coerceAtLeast(0.06f)).coerceIn(0f, w)
 
                 // Background undulating guide wave
@@ -884,7 +1028,7 @@ fun WaveLineProgressBar(
         val h = this.size.height
         val midY = h / 2f
         val amp = h * 0.28f
-        val steps = 40
+        val steps = 24
         val fillX = (w * smoothProgress.coerceAtLeast(0.03f)).coerceIn(0f, w)
 
         trackPath.reset()

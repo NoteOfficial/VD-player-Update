@@ -234,7 +234,7 @@ class SecurityManager(private val context: Context) {
             if (!mapsFile.canRead()) return@runCatching false
             val indicators = listOf("frida", "xposed", "substrate")
             mapsFile.useLines { lines ->
-                lines.any { line ->
+                lines.take(2000).any { line ->
                     val lower = line.lowercase()
                     indicators.any { marker -> lower.contains(marker) }
                 }

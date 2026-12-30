@@ -64,7 +64,7 @@ class DownloadForegroundService : Service() {
                         stopDebounceJob?.cancel()
                         acquireWakeLock()
                         val now = System.currentTimeMillis()
-                        if (now - lastSummaryUpdateMs >= 1100L || lastSummaryUpdateMs == 0L) {
+                        if (now - lastSummaryUpdateMs >= 2000L || lastSummaryUpdateMs == 0L) {
                             lastSummaryUpdateMs = now
                             if (notifHelper.hasNotificationPermission()) {
                                 val topItem = downloadingList.firstOrNull { it.status == "DOWNLOADING" }
@@ -121,8 +121,8 @@ class DownloadForegroundService : Service() {
                 }
             }
             if (wakeLock?.isHeld != true) {
-                // Bounded 30-minute safety timeout so the CPU can never stay pinned indefinitely.
-                wakeLock?.acquire(30L * 60L * 1000L)
+                // Bounded 15-minute safety timeout so the CPU can never stay pinned indefinitely.
+                wakeLock?.acquire(15L * 60L * 1000L)
             }
         }
     }

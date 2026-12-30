@@ -91,6 +91,9 @@ class VaultRepository(
         runCatching {
             val file = File(FormatUtils.getVaultDir(context), item.encryptedFileName)
             if (!file.exists()) error("Encrypted vault blob missing.")
+            if (file.length() > 32L * 1024L * 1024L) {
+                error("File is too large for in-memory preview.")
+            }
             val cipherBytes = file.readBytes()
             val actualHash = FormatUtils.computeBytesSha256(cipherBytes)
             if (actualHash != item.sha256Checksum) {

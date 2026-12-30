@@ -14,8 +14,11 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -361,6 +364,7 @@ fun VaultScreen(
             ) {
                 HorizontalPager(
                     state = pagerState,
+                    beyondViewportPageCount = 0,
                     userScrollEnabled = !isCurrentZoomed,
                     key = { page -> photoItems[page].id },
                     modifier = Modifier.fillMaxSize()
@@ -385,14 +389,17 @@ fun VaultScreen(
                             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                             var sample = 1
-                            while ((bounds.outWidth / sample) > 2048 || (bounds.outHeight / sample) > 2048) {
+                            while ((bounds.outWidth / sample) > 1440 || (bounds.outHeight / sample) > 1440) {
                                 sample *= 2
                             }
                             BitmapFactory.decodeByteArray(
                                 bytes,
                                 0,
                                 bytes.size,
-                                BitmapFactory.Options().apply { inSampleSize = sample }
+                                BitmapFactory.Options().apply {
+                                    inSampleSize = sample
+                                    inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                                }
                             )
                         }
                     }
@@ -404,6 +411,10 @@ fun VaultScreen(
                     LaunchedEffect(pagerState.currentPage, zoom) {
                         if (pagerState.currentPage == page) {
                             isCurrentZoomed = zoom > 1.05f
+                        } else if (zoom != 1f || offsetX != 0f || offsetY != 0f) {
+                            zoom = 1f
+                            offsetX = 0f
+                            offsetY = 0f
                         }
                     }
 
@@ -423,19 +434,33 @@ fun VaultScreen(
                                     }
                                 )
                             }
-                            .pointerInput(pageItem.id, zoom > 1.05f) {
-                                if (zoom > 1.05f) {
-                                    detectTransformGestures { _, pan, gestureZoom, _ ->
-                                        val nextZoom = (zoom * gestureZoom).coerceIn(1f, 4f)
-                                        zoom = nextZoom
-                                        if (nextZoom <= 1.05f) {
-                                            offsetX = 0f
-                                            offsetY = 0f
-                                        } else {
-                                            offsetX = (offsetX + pan.x).coerceIn(-600f, 600f)
-                                            offsetY = (offsetY + pan.y).coerceIn(-600f, 600f)
+                            .pointerInput(pageItem.id) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount >= 2 || zoom > 1.05f) {
+                                            val gestureZoom = event.calculateZoom()
+                                            val pan = event.calculatePan()
+                                            if (gestureZoom != 1f || (zoom > 1.05f && (pan.x != 0f || pan.y != 0f))) {
+                                                val nextZoom = (zoom * gestureZoom).coerceIn(1f, 4f)
+                                                zoom = nextZoom
+                                                if (nextZoom <= 1.05f) {
+                                                    offsetX = 0f
+                                                    offsetY = 0f
+                                                } else {
+                                                    val maxPanX = (size.width * (nextZoom - 1f)) / 2f
+                                                    val maxPanY = (size.height * (nextZoom - 1f)) / 2f
+                                                    offsetX = (offsetX + pan.x).coerceIn(-maxPanX, maxPanX)
+                                                    offsetY = (offsetY + pan.y).coerceIn(-maxPanY, maxPanY)
+                                                }
+                                                if (pressedCount >= 2 || nextZoom > 1.05f) {
+                                                    event.changes.forEach { it.consume() }
+                                                }
+                                            }
                                         }
-                                    }
+                                    } while (event.changes.any { it.pressed })
                                 }
                             },
                         contentAlignment = Alignment.Center

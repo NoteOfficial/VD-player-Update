@@ -149,7 +149,7 @@ import com.tkofficial.videodownloder.navigation.VaultRoute
 import com.tkofficial.videodownloder.navigation.VideoPlaybackRoute
 import com.tkofficial.videodownloder.ui.browser.BrowserScreen
 import com.tkofficial.videodownloder.ui.browser.BrowserViewModel
-import com.tkofficial.videodownloder.ui.components.ScallopedStarburstLoader
+import com.tkofficial.videodownloder.ui.components.OrbitalAuroraLoader
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.VaIconButton
 import com.tkofficial.videodownloder.ui.components.VaOutlinedButton
@@ -646,7 +646,7 @@ class MainActivity : AppCompatActivity() {
                                     color = tokens.tertiaryAccent
                                 )
                                 Spacer(Modifier.height(24.dp))
-                                ScallopedStarburstLoader(size = 56.dp)
+                                OrbitalAuroraLoader(size = 56.dp)
                             }
                         }
                     }

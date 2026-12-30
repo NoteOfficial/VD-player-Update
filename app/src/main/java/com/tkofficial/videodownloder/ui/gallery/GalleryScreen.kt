@@ -15,8 +15,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -119,7 +122,7 @@ import com.tkofficial.videodownloder.core.LocaleHelper
 import com.tkofficial.videodownloder.core.openAppDetailsSettings
 import com.tkofficial.videodownloder.database.AlbumEntity
 import com.tkofficial.videodownloder.database.DownloadedMediaEntity
-import com.tkofficial.videodownloder.ui.components.ScallopedStarburstLoader
+import com.tkofficial.videodownloder.ui.components.OrbitalAuroraLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.VaIconButton
@@ -516,7 +519,7 @@ fun GalleryScreen(
         if (isLoading && mediaList.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-                    ScallopedStarburstLoader(size = 68.dp)
+                    OrbitalAuroraLoader(size = 60.dp)
                     Spacer(Modifier.height(14.dp))
                     Text(
                         text = stringResource(R.string.gallery_loading),
@@ -854,6 +857,7 @@ private fun FullscreenImageViewerDialog(
         ) {
             HorizontalPager(
                 state = pagerState,
+                beyondViewportPageCount = 1,
                 userScrollEnabled = !isCurrentZoomed,
                 key = { page -> photos[page].id },
                 modifier = Modifier.fillMaxSize()
@@ -865,9 +869,15 @@ private fun FullscreenImageViewerDialog(
                 val viewerReq = remember(pageItem.id, pageItem.filePath, pageItem.contentUri) {
                     ImageRequest.Builder(viewerContext)
                         .data(mediaViewerData(pageItem))
-                        .size(1920)
-                        .crossfade(true)
+                        .size(1440)
+                        .crossfade(false)
                         .build()
+                }
+                LaunchedEffect(pagerState.currentPage) {
+                    if (pagerState.currentPage != page && (scale != 1f || offset != Offset.Zero)) {
+                        scale = 1f
+                        offset = Offset.Zero
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -888,15 +898,37 @@ private fun FullscreenImageViewerDialog(
                             )
                         }
                         .pointerInput(pageItem.id) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val nextScale = (scale * zoom).coerceIn(1f, 5f)
-                                if (nextScale != scale || scale > 1.05f) {
-                                    scale = nextScale
-                                    offset = if (scale > 1.02f) offset + pan else Offset.Zero
-                                    if (page == pagerState.currentPage) {
-                                        isCurrentZoomed = scale > 1.05f
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2 || scale > 1.05f) {
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        if (zoomChange != 1f || (scale > 1.05f && panChange != Offset.Zero)) {
+                                            val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
+                                            scale = nextScale
+                                            if (nextScale <= 1.05f) {
+                                                offset = Offset.Zero
+                                            } else {
+                                                val maxPanX = (size.width * (nextScale - 1f)) / 2f
+                                                val maxPanY = (size.height * (nextScale - 1f)) / 2f
+                                                offset = Offset(
+                                                    x = (offset.x + panChange.x).coerceIn(-maxPanX, maxPanX),
+                                                    y = (offset.y + panChange.y).coerceIn(-maxPanY, maxPanY)
+                                                )
+                                            }
+                                            if (page == pagerState.currentPage) {
+                                                isCurrentZoomed = nextScale > 1.05f
+                                            }
+                                            if (pressedCount >= 2 || nextScale > 1.05f) {
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
                                     }
-                                }
+                                    // Single finger at 1x zoom: DO NOT consume — HorizontalPager receives crisp left/right swipes!
+                                } while (event.changes.any { it.pressed })
                             }
                         }
                 ) {
@@ -906,7 +938,7 @@ private fun FullscreenImageViewerDialog(
                         contentScale = ContentScale.Fit,
                         loading = {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                ScallopedStarburstLoader(size = 64.dp)
+                                OrbitalAuroraLoader(size = 52.dp)
                             }
                         },
                         error = {

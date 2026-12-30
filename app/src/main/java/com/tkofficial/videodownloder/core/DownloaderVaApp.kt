@@ -102,9 +102,9 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        container.notificationHelper.createChannels()
 
         appScope.launch {
+            container.notificationHelper.createChannels()
             container.preferencesRepository.settingsFlow
                 .map { it.language }
                 .distinctUntilChanged()
@@ -116,6 +116,10 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
 
         appScope.launch {
             container.database.downloadDao().pauseInterruptedOnBoot()
+            val migPrefs = getSharedPreferences("vd_boot_flags", Context.MODE_PRIVATE)
+            if (migPrefs.getBoolean("api_keystore_migration_v2_done", false)) {
+                return@launch
+            }
             val assetCfg = container.apiConfigManager.loadDefaultAssetConfig()
             val current = container.preferencesRepository.settingsFlow.first()
             val customKey = com.tkofficial.videodownloder.network.CustomApiConfig.effectiveApiKey()
@@ -213,6 +217,7 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
                     }
                 }
             }
+            migPrefs.edit().putBoolean("api_keystore_migration_v2_done", true).apply()
         }
     }
 

@@ -361,6 +361,7 @@ class DownloadManagerEngine(
                 val queued = downloadDao.getQueuedOnce()
                     .filter { it.scheduledAt == null || it.scheduledAt <= System.currentTimeMillis() }
 
+                var firstLaunchedId: Long? = null
                 for (item in queued) {
                     if (activeJobs.size >= maxConcurrent) break
                     if (activeJobs.containsKey(item.id)) continue
@@ -370,11 +371,14 @@ class DownloadManagerEngine(
                     }
                     if (!canDownloadOnCurrentNetwork(settings.wifiOnlyDownloads)) break
 
-                    startForegroundServiceIfNeeded(fallbackDownloadId = item.id)
+                    if (firstLaunchedId == null) firstLaunchedId = item.id
                     val job = scope.launch {
                         executeDownloadTask(item.id)
                     }
                     activeJobs[item.id] = job
+                }
+                if (firstLaunchedId != null) {
+                    startForegroundServiceIfNeeded(fallbackDownloadId = firstLaunchedId)
                 }
                 updateActiveCountAndService()
             }
@@ -530,7 +534,8 @@ class DownloadManagerEngine(
                             }
 
                             val now = System.currentTimeMillis()
-                            if (now - lastUiUpdateMs >= 750L && downloadedSoFar > lastDbBytes) {
+                            val deltaBytes = downloadedSoFar - lastDbBytes
+                            if (now - lastUiUpdateMs >= 1200L && deltaBytes >= 16_384L) {
                                 val elapsedSec = ((now - lastUiUpdateMs).coerceAtLeast(1L)) / 1000.0
                                 val speed = (bytesInWindow / elapsedSec).toLong()
                                 val eta = if (totalBytes > downloadedSoFar && speed > 0L) {
@@ -547,7 +552,7 @@ class DownloadManagerEngine(
                                 )
                                 lastDbBytes = downloadedSoFar
 
-                                if (latestSettings.notifyActiveDownloads && (now - lastNotifUpdateMs >= 1100L)) {
+                                if (latestSettings.notifyActiveDownloads && (now - lastNotifUpdateMs >= 2000L)) {
                                     notificationHelper.notifyDownloadProgress(
                                         entity.copy(
                                             status = "DOWNLOADING",
