@@ -135,15 +135,18 @@ class DownloadManagerEngine(
             val normSource = FormatUtils.normalizeComparableUrl(analyzed.sourceUrl)
             val normResolved = FormatUtils.normalizeComparableUrl(option.downloadUrl)
             val existing = downloadDao.getExistingActiveOrCompleted().firstOrNull { item ->
-                item.url == analyzed.sourceUrl ||
-                    item.resolvedUrl == option.downloadUrl ||
-                    item.url == option.downloadUrl ||
-                    (normSource.isNotBlank() && FormatUtils.normalizeComparableUrl(item.url) == normSource) ||
+                val sameResolved = item.resolvedUrl == option.downloadUrl ||
                     (normResolved.isNotBlank() && FormatUtils.normalizeComparableUrl(item.resolvedUrl) == normResolved)
+                val sameSourceAndMime = (item.url == analyzed.sourceUrl ||
+                    item.url == option.downloadUrl ||
+                    (normSource.isNotBlank() && FormatUtils.normalizeComparableUrl(item.url) == normSource)) &&
+                    item.mimeType.equals(option.mimeType, ignoreCase = true)
+                sameResolved || sameSourceAndMime
             }
             if (existing != null) {
+                val readableName = FormatUtils.cleanDisplayTitle(existing.title, existing.fileName).take(60)
                 return@withContext Result.failure(
-                    IllegalStateException("Duplicate link already exists in downloads (${existing.fileName}).")
+                    IllegalStateException("Already in downloads: $readableName")
                 )
             }
         }
@@ -151,6 +154,7 @@ class DownloadManagerEngine(
         val category = FormatUtils.classifyMimeType(option.mimeType, analyzed.title)
         val ext = FormatUtils.extensionFromMime(option.mimeType)
         val cleanName = FormatUtils.sanitizeFileName(analyzed.title, ext)
+        val displayTitle = FormatUtils.cleanDisplayTitle(analyzed.title, cleanName.substringBeforeLast('.'))
         val targetDir = FormatUtils.getAppSubDir(context, category)
         val targetFile = if (settings.autoRenameDuplicates) {
             FormatUtils.resolveUniqueFile(targetDir, cleanName)
@@ -165,7 +169,7 @@ class DownloadManagerEngine(
         val entity = DownloadEntity(
             url = analyzed.sourceUrl,
             resolvedUrl = option.downloadUrl,
-            title = targetFile.nameWithoutExtension,
+            title = displayTitle,
             fileName = targetFile.name,
             mimeType = option.mimeType,
             mediaType = category.name,
@@ -366,6 +370,7 @@ class DownloadManagerEngine(
                     }
                     if (!canDownloadOnCurrentNetwork(settings.wifiOnlyDownloads)) break
 
+                    startForegroundServiceIfNeeded(fallbackDownloadId = item.id)
                     val job = scope.launch {
                         executeDownloadTask(item.id)
                     }
@@ -790,10 +795,16 @@ class DownloadManagerEngine(
         }
     }
 
-    private fun startForegroundServiceIfNeeded() {
-        runCatching {
+    private fun startForegroundServiceIfNeeded(fallbackDownloadId: Long? = null) {
+        val started = runCatching {
             val intent = Intent(context, DownloadForegroundService::class.java)
             ContextCompat.startForegroundService(context, intent)
+            true
+        }.getOrDefault(false)
+        if (!started && fallbackDownloadId != null) {
+            runCatching {
+                scheduleWithWorkManager(fallbackDownloadId, 0L, latestSettings.wifiOnlyDownloads)
+            }
         }
     }
 

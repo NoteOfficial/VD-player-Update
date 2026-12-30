@@ -133,17 +133,43 @@ class BackupRepository(
 
     suspend fun validateAndRestoreBackup(sourceUri: Uri): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val raw = context.contentResolver.openInputStream(sourceUri)?.use {
-                it.readBytes().toString(Charsets.UTF_8)
+            val maxBytes = 10 * 1024 * 1024
+            val rawBytes = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read == -1) break
+                    total += read
+                    if (total > maxBytes) {
+                        error("Backup file exceeds the 10 MB safety limit.")
+                    }
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
             } ?: error("Unable to read backup file.")
 
+            if (rawBytes.isEmpty()) {
+                error("Backup file is empty.")
+            }
+
+            val raw = rawBytes.toString(Charsets.UTF_8)
             val envelope = json.decodeFromString<BackupEnvelope>(raw)
             val actualHash = FormatUtils.computeBytesSha256(envelope.payloadJson.toByteArray(Charsets.UTF_8))
-            if (actualHash != envelope.sha256Checksum) {
+            val hashesMatch = java.security.MessageDigest.isEqual(
+                actualHash.lowercase().toByteArray(Charsets.UTF_8),
+                envelope.sha256Checksum.lowercase().toByteArray(Charsets.UTF_8)
+            )
+            if (!hashesMatch) {
                 error("Backup integrity verification failed (SHA-256 mismatch).")
             }
 
             val payload = json.decodeFromString<BackupDataPayload>(envelope.payloadJson)
+            if (payload.formatVersion !in 1..2) {
+                error("Unsupported backup format version (${payload.formatVersion}).")
+            }
+
             prefsRepo.updateSettings { current ->
                 current.copy(
                     userDisplayName = payload.userDisplayName,
@@ -154,9 +180,19 @@ class BackupRepository(
                 )
             }
 
-            payload.albums.forEach { albumName ->
-                galleryDao.insertAlbum(AlbumEntity(name = albumName))
+            val existingAlbums = galleryDao.observeAlbums().first()
+                .map { it.name.trim().lowercase() }
+                .toMutableSet()
+            var restoredCount = 0
+
+            payload.albums.forEach { rawName ->
+                val clean = rawName.trim()
+                if (clean.isNotEmpty() && existingAlbums.add(clean.lowercase())) {
+                    galleryDao.insertAlbum(AlbumEntity(name = clean))
+                    restoredCount++
+                }
             }
+
             payload.favorites.forEach { fav ->
                 playerDao.upsertFavorite(
                     FavoriteEntity(
@@ -166,25 +202,42 @@ class BackupRepository(
                         uriOrPath = fav.uriOrPath
                     )
                 )
+                restoredCount++
             }
+
+            val existingPlaylists = playerDao.observePlaylists().first()
+                .map { "${it.name.trim().lowercase()}|${it.mediaCategory.trim().lowercase()}" }
+                .toMutableSet()
             payload.playlists.forEach { pl ->
-                playerDao.insertPlaylist(PlaylistEntity(name = pl.name, mediaCategory = pl.mediaCategory))
+                val key = "${pl.name.trim().lowercase()}|${pl.mediaCategory.trim().lowercase()}"
+                if (pl.name.isNotBlank() && existingPlaylists.add(key)) {
+                    playerDao.insertPlaylist(PlaylistEntity(name = pl.name.trim(), mediaCategory = pl.mediaCategory))
+                    restoredCount++
+                }
             }
+
+            val existingHistory = downloadDao.observeHistory().first()
+                .map { "${it.url}|${it.timestamp}" }
+                .toMutableSet()
             payload.historyUrls.forEach { h ->
-                downloadDao.insertHistory(
-                    DownloadHistoryEntity(
-                        url = h.url,
-                        title = h.title,
-                        fileName = h.fileName,
-                        fileSize = h.fileSize,
-                        mimeType = h.mimeType,
-                        platform = h.platform,
-                        status = h.status,
-                        timestamp = h.timestamp
+                val key = "${h.url}|${h.timestamp}"
+                if (h.url.isNotBlank() && existingHistory.add(key)) {
+                    downloadDao.insertHistory(
+                        DownloadHistoryEntity(
+                            url = h.url,
+                            title = h.title,
+                            fileName = h.fileName,
+                            fileSize = h.fileSize,
+                            mimeType = h.mimeType,
+                            platform = h.platform,
+                            status = h.status,
+                            timestamp = h.timestamp
+                        )
                     )
-                )
+                    restoredCount++
+                }
             }
-            payload.historyUrls.size + payload.favorites.size + payload.playlists.size + payload.albums.size
+            restoredCount
         }
     }
 }

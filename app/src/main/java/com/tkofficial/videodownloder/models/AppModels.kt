@@ -183,7 +183,9 @@ data class IntegrityReport(
     val isDebuggerAttached: Boolean,
     val suspiciousEnvironmentFlags: List<String>,
     val keystoreAvailable: Boolean,
-    val checkedAtMillis: Long
+    val checkedAtMillis: Long,
+    val developerIdentityValid: Boolean = true,
+    val hookIndicatorsDetected: Boolean = false
 )
 
 data class AudioEqState(

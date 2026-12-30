@@ -700,4 +700,14 @@
     <string name="analysis_stage_connecting">جارٍ الاتصال بالخادم…</string>
     <string name="analysis_stage_extracting">جارٍ استخراج تفاصيل الوسائط…</string>
     <string name="analysis_batch_progress">جارٍ التحليل %1$d / %2$d…</string>
+    <string name="download_starting_anim">جارٍ بدء التنزيل…</string>
+    <string name="download_active_banner">جارٍ تنزيل %1$d ملفات • %2$s</string>
+    <string name="viewer_swipe_photo_hint">اسحب يمينًا أو يسارًا</string>
+    <string name="viewer_swipe_video_hint">اسحب للأعلى أو الأسفل</string>
+    <string name="vp_prev_video">الفيديو السابق</string>
+    <string name="vp_next_video">الفيديو التالي</string>
+    <string name="vault_screenshot_blocked">تم حظر لقطات الشاشة وتسجيلها</string>
+    <string name="sec_dev_identity_label">سلامة هوية المطور: %1$s</string>
+    <string name="backup_working">جارٍ معالجة النسخة الاحتياطية بأمان…</string>
+    <string name="backup_restored_summary">تم التحقق من النسخة — تمت استعادة %1$d عناصر جديدة/محدّثة.</string>
 </resources>

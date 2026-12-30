@@ -299,7 +299,10 @@ fun PlayerScreen(
                         videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                     },
                     onPickVideoFolder = { videoFolderPicker.launch(null) },
-                    onPlayVideo = { item -> onOpenVideoPlayer(item.uriString, item.title) },
+                    onPlayVideo = { item ->
+                        viewModel.setActiveVideoPlaylist(filteredVideos)
+                        onOpenVideoPlayer(item.uriString, item.title)
+                    },
                     onToggleFavorite = viewModel::toggleFavorite,
                     onAddToPlaylist = { addToPlaylistItem = it },
                     onCreatePlaylist = { showCreatePlaylistDialog = true },
@@ -588,6 +591,18 @@ fun PlayerScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         if (pl.mediaCategory == "VIDEO") {
+                                            val videoQueue = items.map { plItem ->
+                                                DeviceMediaItem(
+                                                    id = plItem.mediaUri,
+                                                    uriString = plItem.mediaUri,
+                                                    title = plItem.title,
+                                                    fileName = plItem.title,
+                                                    folderName = plItem.artistOrFolder,
+                                                    durationMs = plItem.durationMs,
+                                                    isVideo = true
+                                                )
+                                            }
+                                            viewModel.setActiveVideoPlaylist(videoQueue)
                                             activePlaylistDetail = null
                                             onOpenVideoPlayer(entry.mediaUri, entry.title)
                                         } else {

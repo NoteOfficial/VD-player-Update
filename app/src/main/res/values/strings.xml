@@ -723,4 +723,14 @@
     <string name="analysis_stage_connecting">Connecting to server…</string>
     <string name="analysis_stage_extracting">Extracting media options…</string>
     <string name="analysis_batch_progress">Analyzing %1$d / %2$d…</string>
+    <string name="download_starting_anim">Starting download…</string>
+    <string name="download_active_banner">Downloading %1$d files • %2$s</string>
+    <string name="viewer_swipe_photo_hint">Swipe left/right</string>
+    <string name="viewer_swipe_video_hint">Swipe up/down</string>
+    <string name="vp_prev_video">Previous video</string>
+    <string name="vp_next_video">Next video</string>
+    <string name="vault_screenshot_blocked">Screenshots &amp; screen recording blocked</string>
+    <string name="sec_dev_identity_label">Developer Identity Integrity: %1$s</string>
+    <string name="backup_working">Processing backup securely…</string>
+    <string name="backup_restored_summary">Backup verified — %1$d new/updated items restored.</string>
 </resources>

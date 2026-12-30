@@ -101,15 +101,37 @@ object FormatUtils {
     }
 
     fun sanitizeFileName(rawName: String, fallbackExt: String = "bin"): String {
-        val cleaned = rawName
+        val raw = rawName.trim()
+        val lastDotRaw = raw.lastIndexOf('.')
+        val rawExt = if (lastDotRaw > 0 && lastDotRaw < raw.length - 1 && (raw.length - lastDotRaw - 1) <= 6) {
+            raw.substring(lastDotRaw + 1).lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+        } else ""
+        val ext = rawExt.ifBlank { fallbackExt.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "").ifBlank { "bin" } }
+        val baseRaw = if (rawExt.isNotBlank()) raw.substring(0, lastDotRaw) else raw
+
+        val cleanedBase = baseRaw
             .replace("..", "_")
-            .replace(Regex("[^a-zA-Z0-9._\\-() ]"), "_")
+            .replace(Regex("""[\\/:*?"<>|\u0000-\u001F\u007F]"""), " ")
+            .replace(Regex("""[^\p{L}\p{M}\p{N}._\-() ]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .replace(Regex("""_{2,}"""), "_")
+            .trim(' ', '.', '_', '-')
+
+        val limitedBase = if (cleanedBase.length > 80) {
+            cleanedBase.take(80).trimEnd(' ', '.', '_', '-')
+        } else cleanedBase
+
+        val finalBase = if (limitedBase.isBlank()) "download_${System.currentTimeMillis()}" else limitedBase
+        return "$finalBase.$ext"
+    }
+
+    /** Produces a clean human-readable display title without path separators or control chars. */
+    fun cleanDisplayTitle(rawTitle: String, fallback: String = "Media"): String {
+        val cleaned = rawTitle
+            .replace(Regex("""[\u0000-\u001F\u007F]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
             .trim()
-            .trimStart('.')
-        val nonEmpty = if (cleaned.isBlank()) "download_${System.currentTimeMillis()}.$fallbackExt" else cleaned
-        val lastDot = nonEmpty.lastIndexOf('.')
-        val hasExtension = lastDot > 0 && lastDot < nonEmpty.length - 1 && (nonEmpty.length - lastDot - 1) <= 6
-        return if (hasExtension) nonEmpty else "$nonEmpty.$fallbackExt"
+        return if (cleaned.isBlank()) fallback else cleaned.take(120)
     }
 
     fun classifyMimeType(mimeType: String?, fileName: String? = null): MediaCategory {

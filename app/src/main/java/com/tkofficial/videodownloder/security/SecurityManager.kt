@@ -166,9 +166,13 @@ class SecurityManager(private val context: Context) {
         val isDebuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 || BuildConfig.DEBUG
         val debuggerAttached = Debug.isDebuggerConnected() || Debug.waitingForDebugger()
 
+        val devIdentityOk = DeveloperIdentity.verifyIdentityIntegrity()
+        val hooksDetected = checkHookIndicators()
         val flags = mutableListOf<String>()
         if (debuggerAttached) flags.add("Active debugger attached")
         if (checkRootIndicators()) flags.add("Elevated su/root binary paths detected")
+        if (hooksDetected) flags.add("Dynamic hooking framework signature detected")
+        if (!devIdentityOk) flags.add("Developer identity digest mismatch")
         if (Build.TAGS?.contains("test-keys") == true) flags.add("Device ROM signed with test-keys")
 
         val keystoreOk = runCatching {
@@ -185,7 +189,9 @@ class SecurityManager(private val context: Context) {
             isDebuggerAttached = debuggerAttached,
             suspiciousEnvironmentFlags = flags,
             keystoreAvailable = keystoreOk,
-            checkedAtMillis = System.currentTimeMillis()
+            checkedAtMillis = System.currentTimeMillis(),
+            developerIdentityValid = devIdentityOk,
+            hookIndicatorsDetected = hooksDetected
         )
     }
 
@@ -220,5 +226,19 @@ class SecurityManager(private val context: Context) {
             "/data/local/bin/su"
         )
         return paths.any { File(it).exists() }
+    }
+
+    private fun checkHookIndicators(): Boolean {
+        return runCatching {
+            val mapsFile = File("/proc/self/maps")
+            if (!mapsFile.canRead()) return@runCatching false
+            val indicators = listOf("frida", "xposed", "substrate")
+            mapsFile.useLines { lines ->
+                lines.any { line ->
+                    val lower = line.lowercase()
+                    indicators.any { marker -> lower.contains(marker) }
+                }
+            }
+        }.getOrDefault(false)
     }
 }

@@ -151,6 +151,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _isBatchProcessing = MutableStateFlow(false)
     val isBatchProcessing: StateFlow<Boolean> = _isBatchProcessing.asStateFlow()
 
+    private val _isEnqueuing = MutableStateFlow(false)
+    val isEnqueuing: StateFlow<Boolean> = _isEnqueuing.asStateFlow()
+
     private var analyzeJob: Job? = null
     private var batchJob: Job? = null
 
@@ -335,21 +338,29 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun enqueueAnalyzedOption(analyzed: AnalyzedMedia, option: MediaFormatOption, scheduleMinutes: Long = 0L) {
+        if (_isEnqueuing.value) return
         viewModelScope.launch {
-            val res = downloadEngine.enqueueMedia(analyzed, option, priority = 0, scheduledDelayMinutes = scheduleMinutes)
-            res.onSuccess {
-                _analysisState.value = UiState.Idle
-                _analysisProgress.value = 0f
-                _analysisStatusText.value = null
-                _urlInput.value = ""
-                _selectedTab.value = if (scheduleMinutes > 0) DownloadManagerTab.QUEUE else DownloadManagerTab.ACTIVE
-                _statusMessage.value = if (scheduleMinutes > 0) {
-                    locString(R.string.msg_scheduled_in, analyzed.title, scheduleMinutes.toInt())
-                } else {
-                    locString(R.string.msg_queued_item, analyzed.title)
+            _isEnqueuing.value = true
+            try {
+                val res = downloadEngine.enqueueMedia(analyzed, option, priority = 0, scheduledDelayMinutes = scheduleMinutes)
+                val displayTitle = FormatUtils.cleanDisplayTitle(analyzed.title).take(48)
+                res.onSuccess {
+                    _analysisState.value = UiState.Idle
+                    _analysisProgress.value = 0f
+                    _analysisStatusText.value = null
+                    _urlInput.value = ""
+                    _selectedTab.value = if (scheduleMinutes > 0) DownloadManagerTab.QUEUE else DownloadManagerTab.ACTIVE
+                    _statusMessage.value = if (scheduleMinutes > 0) {
+                        locString(R.string.msg_scheduled_in, displayTitle, scheduleMinutes.toInt())
+                    } else {
+                        locString(R.string.msg_queued_item, displayTitle)
+                    }
+                }.onFailure { err ->
+                    _statusMessage.value = err.localizedMessage ?: locString(R.string.msg_failed_enqueue)
                 }
-            }.onFailure { err ->
-                _statusMessage.value = err.localizedMessage ?: locString(R.string.msg_failed_enqueue)
+            } finally {
+                delay(250L)
+                _isEnqueuing.value = false
             }
         }
     }

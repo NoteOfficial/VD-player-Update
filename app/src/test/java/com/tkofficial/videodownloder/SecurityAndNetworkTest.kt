@@ -49,6 +49,10 @@ class SecurityAndNetworkTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val report = SecurityManager(context).runIntegrityCheck()
 
+        assertTrue(DeveloperIdentity.verifyIdentityIntegrity())
+        assertTrue(report.developerIdentityValid)
+        assertEquals("VD Player", DeveloperIdentity.APP_NAME)
+        assertEquals("Mr TK", DeveloperIdentity.DEVELOPER_NAME)
         assertEquals(DeveloperIdentity.PACKAGE_NAME, report.expectedPackageName)
         assertEquals(context.packageName == DeveloperIdentity.PACKAGE_NAME, report.packageValid)
         assertTrue(report.checkedAtMillis > 0L)

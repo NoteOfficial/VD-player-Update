@@ -19,6 +19,7 @@ import android.util.Rational
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -91,6 +92,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -146,6 +148,7 @@ fun VideoPlayerScreen(
     playerViewModel: PlayerViewModel,
     isInPipMode: Boolean,
     snackbarHostState: SnackbarHostState,
+    isVaultMedia: Boolean = false,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -154,11 +157,21 @@ fun VideoPlayerScreen(
     val scope = rememberCoroutineScope()
 
     val settings by playerViewModel.settings.collectAsStateWithLifecycle()
-    val latestResumeEnabled by androidx.compose.runtime.rememberUpdatedState(settings.videoResumePlayback)
-    val latestAutoNext by androidx.compose.runtime.rememberUpdatedState(settings.videoAutoNext)
+    val activePlaylist by playerViewModel.activeVideoPlaylist.collectAsStateWithLifecycle()
+    val libraryVideos by playerViewModel.videos.collectAsStateWithLifecycle()
+    val playlist = remember(isVaultMedia, activePlaylist, libraryVideos) {
+        if (isVaultMedia) emptyList() else activePlaylist.ifEmpty { libraryVideos }
+    }
+    val latestResumeEnabled by rememberUpdatedState(settings.videoResumePlayback)
+    val latestAutoNext by rememberUpdatedState(settings.videoAutoNext)
+    val latestPlaylist by rememberUpdatedState(playlist)
+    val latestHideRecents by rememberUpdatedState(settings.hideThumbnailsInRecents)
 
     var currentUri by remember { mutableStateOf(mediaUri) }
-    var currentTitle by remember { mutableStateOf(title) }
+    var currentTitle by remember { mutableStateOf(FormatUtils.cleanDisplayTitle(title)) }
+    val currentPlaylistIndex = remember(playlist, currentUri) {
+        playlist.indexOfFirst { it.uriString == currentUri }
+    }
     val bookmarks by playerViewModel.observeVideoBookmarks(currentUri).collectAsStateWithLifecycle(emptyList())
     var isPlaying by remember { mutableStateOf(true) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -178,6 +191,36 @@ fun VideoPlayerScreen(
     var subtitleUri by remember { mutableStateOf<Uri?>(null) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
+    // Apply FLAG_SECURE while playing Vault-decrypted media (or when global hide-recents is enabled)
+    DisposableEffect(activity, isVaultMedia, settings.hideThumbnailsInRecents) {
+        if (activity != null) {
+            if (isVaultMedia || settings.hideThumbnailsInRecents) {
+                activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+        onDispose {
+            if (activity != null && isVaultMedia && !latestHideRecents) {
+                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    // Securely remove temporary decrypted vault playback file when leaving the player
+    DisposableEffect(isVaultMedia, mediaUri) {
+        onDispose {
+            if (isVaultMedia && mediaUri.startsWith("file://")) {
+                runCatching {
+                    val f = Uri.parse(mediaUri).path?.let { File(it) }
+                    if (f != null && f.exists() && f.name.startsWith("vault_play_")) {
+                        f.delete()
+                    }
+                }
+            }
+        }
+    }
+
     val exoPlayer = remember(settings.videoDecoderMode) {
         val rf = DefaultRenderersFactory(context).apply {
             setExtensionRendererMode(
@@ -195,6 +238,32 @@ fun VideoPlayerScreen(
             .setLoadControl(loadControl)
             .setHandleAudioBecomingNoisy(true)
             .build()
+    }
+
+    fun switchVideoByOffset(delta: Int) {
+        val list = latestPlaylist
+        if (isVaultMedia || list.size < 2) return
+        val curIdx = list.indexOfFirst { it.uriString == currentUri }.takeIf { it >= 0 } ?: 0
+        val nextIdx = (curIdx + delta).coerceIn(0, list.lastIndex)
+        if (nextIdx == curIdx) {
+            gestureBanner = if (delta > 0) "${curIdx + 1} / ${list.size}" else "1 / ${list.size}"
+            return
+        }
+        val next = list[nextIdx]
+        playerViewModel.recordVideoProgress(
+            currentUri,
+            currentTitle,
+            exoPlayer.currentPosition,
+            exoPlayer.duration.coerceAtLeast(0L),
+            incrementPlay = false
+        )
+        abRepeatA = null
+        abRepeatB = null
+        zoomScale = 1f
+        subtitleUri = null
+        currentUri = next.uriString
+        currentTitle = FormatUtils.cleanDisplayTitle(next.title)
+        gestureBanner = "${nextIdx + 1} / ${list.size} • ${currentTitle.take(26)}"
     }
 
     LaunchedEffect(settings.videoDefaultSpeed) {
@@ -257,15 +326,17 @@ fun VideoPlayerScreen(
 
             override fun onPlaybackStateChanged(state: Int) {
                 durationMs = exoPlayer.duration.coerceAtLeast(0L)
-                if (state == Player.STATE_ENDED && latestAutoNext) {
-                    val currentVideos = playerViewModel.videos.value
+                if (state == Player.STATE_ENDED && latestAutoNext && !isVaultMedia) {
+                    val currentVideos = latestPlaylist
                     val idx = currentVideos.indexOfFirst { it.uriString == currentUri }
                     if (idx >= 0 && idx + 1 < currentVideos.size) {
                         val next = currentVideos[idx + 1]
                         abRepeatA = null
                         abRepeatB = null
+                        zoomScale = 1f
+                        subtitleUri = null
                         currentUri = next.uriString
-                        currentTitle = next.title
+                        currentTitle = FormatUtils.cleanDisplayTitle(next.title)
                     }
                 }
             }
@@ -389,33 +460,64 @@ fun VideoPlayerScreen(
                     }
                 }
             }
-            .pointerInput(isLocked) {
+            .pointerInput(isLocked, isVaultMedia, playlist.size) {
                 if (!isLocked) {
-                    detectVerticalDragGestures { change, dragAmount ->
-                        val isLeft = change.position.x < size.width / 2f
-                        if (isLeft && activity != null) {
-                            val lp = activity.window.attributes
-                            val cur = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
-                            val next = (cur - dragAmount / 800f).coerceIn(0.05f, 1.0f)
-                            lp.screenBrightness = next
-                            activity.window.attributes = lp
-                            gestureBanner = LocaleHelper.getLocalizedString(context, settings.language, R.string.vp_brightness_banner, (next * 100).toInt())
-                        } else {
-                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                            val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                            val step = if (dragAmount < -18f) 1 else if (dragAmount > 18f) -1 else 0
-                            if (step != 0) {
-                                val nextVol = (curVol + step).coerceIn(0, maxVol)
-                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
-                                gestureBanner = LocaleHelper.getLocalizedString(
-                                    context,
-                                    settings.language,
-                                    R.string.vp_volume_banner,
-                                    nextVol * 100 / maxVol.coerceAtLeast(1)
-                                )
+                    var startX = 0f
+                    var centerDragAccum = 0f
+                    val swipeThresholdPx = 110.dp.toPx()
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            startX = offset.x
+                            centerDragAccum = 0f
+                        },
+                        onDragCancel = {
+                            centerDragAccum = 0f
+                        },
+                        onDragEnd = {
+                            val inCenterZone = startX >= size.width * 0.25f && startX <= size.width * 0.75f
+                            if (inCenterZone && !isVaultMedia && playlist.size > 1) {
+                                if (centerDragAccum <= -swipeThresholdPx) {
+                                    switchVideoByOffset(1)
+                                } else if (centerDragAccum >= swipeThresholdPx) {
+                                    switchVideoByOffset(-1)
+                                }
+                            }
+                            centerDragAccum = 0f
+                        },
+                        onVerticalDrag = { _, dragAmount ->
+                            val isLeftEdge = startX < size.width * 0.25f
+                            val isRightEdge = startX > size.width * 0.75f
+                            if (isLeftEdge && activity != null) {
+                                val lp = activity.window.attributes
+                                val cur = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
+                                val next = (cur - dragAmount / 800f).coerceIn(0.05f, 1.0f)
+                                lp.screenBrightness = next
+                                activity.window.attributes = lp
+                                gestureBanner = LocaleHelper.getLocalizedString(context, settings.language, R.string.vp_brightness_banner, (next * 100).toInt())
+                            } else if (isRightEdge) {
+                                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                val step = if (dragAmount < -18f) 1 else if (dragAmount > 18f) -1 else 0
+                                if (step != 0) {
+                                    val nextVol = (curVol + step).coerceIn(0, maxVol)
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                                    gestureBanner = LocaleHelper.getLocalizedString(
+                                        context,
+                                        settings.language,
+                                        R.string.vp_volume_banner,
+                                        nextVol * 100 / maxVol.coerceAtLeast(1)
+                                    )
+                                }
+                            } else if (!isVaultMedia && playlist.size > 1) {
+                                centerDragAccum += dragAmount
+                                if (centerDragAccum <= -swipeThresholdPx * 0.5f) {
+                                    gestureBanner = LocaleHelper.getLocalizedString(context, settings.language, R.string.vp_next_video)
+                                } else if (centerDragAccum >= swipeThresholdPx * 0.5f) {
+                                    gestureBanner = LocaleHelper.getLocalizedString(context, settings.language, R.string.vp_prev_video)
+                                }
                             }
                         }
-                    }
+                    )
                 }
             }
     ) {
@@ -498,14 +600,24 @@ fun VideoPlayerScreen(
                             IconButton(onClick = onBack) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back), tint = Color.White)
                             }
-                            Text(
-                                text = currentTitle,
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = currentTitle,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!isVaultMedia && playlist.size > 1 && currentPlaylistIndex >= 0) {
+                                    Text(
+                                        text = "${currentPlaylistIndex + 1} / ${playlist.size} • ${stringResource(R.string.viewer_swipe_video_hint)}",
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                             // Audio Only Background Handoff
                             IconButton(onClick = {
                                 val pos = exoPlayer.currentPosition
@@ -537,9 +649,22 @@ fun VideoPlayerScreen(
                         // Center Transport Controls
                         Row(
                             modifier = Modifier.align(Alignment.Center),
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (!isVaultMedia && playlist.size > 1) {
+                                IconButton(
+                                    onClick = { switchVideoByOffset(-1) },
+                                    enabled = currentPlaylistIndex > 0
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.SkipPrevious,
+                                        contentDescription = stringResource(R.string.vp_prev_video),
+                                        tint = if (currentPlaylistIndex > 0) Color.White else Color.White.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                            }
                             IconButton(onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) }) {
                                 Icon(Icons.Rounded.FastRewind, contentDescription = stringResource(R.string.vp_rewind_10s), tint = Color.White, modifier = Modifier.size(34.dp))
                             }
@@ -560,6 +685,19 @@ fun VideoPlayerScreen(
                                 exoPlayer.seekTo(target)
                             }) {
                                 Icon(Icons.Rounded.FastForward, contentDescription = stringResource(R.string.vp_forward_10s), tint = Color.White, modifier = Modifier.size(34.dp))
+                            }
+                            if (!isVaultMedia && playlist.size > 1) {
+                                IconButton(
+                                    onClick = { switchVideoByOffset(1) },
+                                    enabled = currentPlaylistIndex in 0 until playlist.lastIndex
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.SkipNext,
+                                        contentDescription = stringResource(R.string.vp_next_video),
+                                        tint = if (currentPlaylistIndex in 0 until playlist.lastIndex) Color.White else Color.White.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
                             }
                         }
 

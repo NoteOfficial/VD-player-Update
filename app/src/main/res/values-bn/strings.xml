@@ -700,4 +700,14 @@
     <string name="analysis_stage_connecting">সার্ভারে কানেক্ট হচ্ছে…</string>
     <string name="analysis_stage_extracting">মিডিয়া তথ্য সংগ্রহ হচ্ছে…</string>
     <string name="analysis_batch_progress">বিশ্লেষণ চলছে %1$d / %2$d…</string>
+    <string name="download_starting_anim">ডাউনলোড শুরু হচ্ছে…</string>
+    <string name="download_active_banner">%1$dটি ফাইল ডাউনলোড হচ্ছে • %2$s</string>
+    <string name="viewer_swipe_photo_hint">ডানে/বামে সোয়াইপ করুন</string>
+    <string name="viewer_swipe_video_hint">উপরে/নিচে সোয়াইপ করুন</string>
+    <string name="vp_prev_video">আগের ভিডিও</string>
+    <string name="vp_next_video">পরের ভিডিও</string>
+    <string name="vault_screenshot_blocked">স্ক্রিনশট ও স্ক্রিন রেকর্ডিং ব্লক করা আছে</string>
+    <string name="sec_dev_identity_label">ডেভেলপার পরিচয় যাচাই: %1$s</string>
+    <string name="backup_working">ব্যাকআপ নিরাপদে প্রসেস হচ্ছে…</string>
+    <string name="backup_restored_summary">ব্যাকআপ যাচাই সম্পন্ন — %1$dটি নতুন/আপডেট আইটেম পুনরুদ্ধার হয়েছে।</string>
 </resources>

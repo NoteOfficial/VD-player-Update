@@ -80,6 +80,7 @@ import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.ui.components.LiquidWaveFillLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
+import com.tkofficial.videodownloder.ui.components.WaveLineAnalysisLoader
 import com.tkofficial.videodownloder.ui.components.VaFolderCard
 import com.tkofficial.videodownloder.ui.components.VaIconButton
 import com.tkofficial.videodownloder.ui.components.VaOutlinedButton
@@ -649,6 +650,7 @@ fun BackupRestoreScreen(
     val tokens = LocalVaTokens.current
     val records by viewModel.backupRecords.collectAsStateWithLifecycle()
     val statusMsg by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val backupInProgress by viewModel.backupInProgress.collectAsStateWithLifecycle()
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -698,13 +700,22 @@ fun BackupRestoreScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(Modifier.height(12.dp))
+                    AnimatedVisibility(visible = backupInProgress) {
+                        WaveLineAnalysisLoader(
+                            progress = 0.6f,
+                            statusText = stringResource(R.string.backup_working),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                        )
+                    }
                     VaPrimaryButton(
                         text = stringResource(R.string.backup_export_btn),
                         icon = Icons.Rounded.Backup,
+                        enabled = !backupInProgress,
                         onClick = { exportLauncher.launch("vd_player_backup_${System.currentTimeMillis()}.json") }
                     )
                     Spacer(Modifier.height(8.dp))
                     VaOutlinedButton(
+                        enabled = !backupInProgress,
                         onClick = { importLauncher.launch(arrayOf("application/json")) },
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {

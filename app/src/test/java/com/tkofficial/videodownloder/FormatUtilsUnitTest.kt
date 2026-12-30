@@ -95,4 +95,31 @@ class FormatUtilsUnitTest {
         )
         assertEquals(instaB, instaA)
     }
+
+    @Test
+    fun `sanitizeFileName preserves Unicode scripts and strips illegal chars`() {
+        val bnName = FormatUtils.sanitizeFileName("চোদ্দ বছর বেতন ছাড়া: বাংলা কার্টুন*?.mp4", "mp4")
+        assertTrue("Expected Bengali letters preserved in $bnName", bnName.contains("বাংলা"))
+        assertFalse(bnName.contains(':'))
+        assertFalse(bnName.contains('*'))
+        assertFalse(bnName.contains('?'))
+        assertTrue(bnName.endsWith(".mp4"))
+
+        val hiName = FormatUtils.sanitizeFileName("हिंदी गाना/वीडियो.mp3", "mp3")
+        assertTrue("Expected Hindi letters preserved in $hiName", hiName.contains("हिंदी"))
+        assertTrue(hiName.endsWith(".mp3"))
+
+        val arName = FormatUtils.sanitizeFileName("فيديو جديد|تجربة.mp4", "mp4")
+        assertTrue("Expected Arabic letters preserved in $arName", arName.contains("فيديو"))
+        assertTrue(arName.endsWith(".mp4"))
+
+        val longName = FormatUtils.sanitizeFileName("a".repeat(200) + ".mp4", "mp4")
+        assertTrue("Expected capped length, got ${longName.length}", longName.length <= 85)
+    }
+
+    @Test
+    fun `cleanDisplayTitle strips control chars collapses spaces and uses fallback`() {
+        assertEquals("Bangla Cartoon", FormatUtils.cleanDisplayTitle("  Bangla\u0000   Cartoon\n\t "))
+        assertEquals("Media", FormatUtils.cleanDisplayTitle("   \u0007  ", "Media"))
+    }
 }

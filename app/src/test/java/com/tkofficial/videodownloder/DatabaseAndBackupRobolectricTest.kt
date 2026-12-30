@@ -11,8 +11,15 @@ import com.tkofficial.videodownloder.database.FavoriteEntity
 import com.tkofficial.videodownloder.database.PlaylistEntity
 import com.tkofficial.videodownloder.database.VideoBookmarkEntity
 import com.tkofficial.videodownloder.database.VaultMetadataEntity
+import com.tkofficial.videodownloder.data.PreferencesRepository
 import com.tkofficial.videodownloder.models.MediaCategory
+import com.tkofficial.videodownloder.models.ThemeConfig
+import com.tkofficial.videodownloder.repositories.BackupDataPayload
 import com.tkofficial.videodownloder.repositories.BackupEnvelope
+import com.tkofficial.videodownloder.repositories.BackupFavoriteDto
+import com.tkofficial.videodownloder.repositories.BackupHistoryDto
+import com.tkofficial.videodownloder.repositories.BackupPlaylistDto
+import com.tkofficial.videodownloder.repositories.BackupRepository
 import com.tkofficial.videodownloder.repositories.VaultRepository
 import com.tkofficial.videodownloder.security.SecurityManager
 import com.tkofficial.videodownloder.utilities.FormatUtils
@@ -285,6 +292,75 @@ class DatabaseAndBackupRobolectricTest {
             )
         } finally {
             empty.delete()
+        }
+    }
+
+    @Test
+    fun `backup restore deduplicates repeated imports and rejects invalid version or tampered checksum`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = PreferencesRepository(context)
+        val repo = BackupRepository(
+            context = context,
+            prefsRepo = prefs,
+            downloadDao = db.downloadDao(),
+            galleryDao = db.galleryDao(),
+            playerDao = db.playerLibraryDao(),
+            systemDao = db.systemDao()
+        )
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+        val validPayload = BackupDataPayload(
+            formatVersion = 1,
+            exportedAtMillis = 1_700_000_000_000L,
+            userDisplayName = "Tester",
+            languageTag = "en",
+            maxConcurrentDownloads = 2,
+            wifiOnlyDownloads = false,
+            speedLimitKbps = 0,
+            themeConfig = ThemeConfig(),
+            historyUrls = listOf(
+                BackupHistoryDto("https://example.com/a.mp4", "A", "a.mp4", 1024L, "video/mp4", "example.com", "COMPLETED", 123456L)
+            ),
+            favorites = listOf(
+                BackupFavoriteDto("fav_1", "VIDEO", "Fav 1", "content://video/1")
+            ),
+            playlists = listOf(
+                BackupPlaylistDto("Roadtrip", "AUDIO")
+            ),
+            albums = listOf("FavoritesAlbum")
+        )
+        val payloadJson = json.encodeToString(validPayload)
+        val checksum = FormatUtils.computeBytesSha256(payloadJson.toByteArray(Charsets.UTF_8))
+        val validFile = File(context.cacheDir, "valid_backup_dedup.json").apply {
+            writeText(json.encodeToString(BackupEnvelope(payloadJson, checksum)))
+        }
+        val badChecksumFile = File(context.cacheDir, "bad_checksum_backup.json").apply {
+            writeText(json.encodeToString(BackupEnvelope(payloadJson, "0".repeat(64))))
+        }
+        val badVersionPayload = json.encodeToString(validPayload.copy(formatVersion = 99))
+        val badVersionChecksum = FormatUtils.computeBytesSha256(badVersionPayload.toByteArray(Charsets.UTF_8))
+        val badVersionFile = File(context.cacheDir, "bad_version_backup.json").apply {
+            writeText(json.encodeToString(BackupEnvelope(badVersionPayload, badVersionChecksum)))
+        }
+
+        try {
+            val firstRestore = repo.validateAndRestoreBackup(android.net.Uri.fromFile(validFile))
+            assertTrue("First restore should succeed", firstRestore.isSuccess)
+            assertEquals(4, firstRestore.getOrNull())
+
+            val secondRestore = repo.validateAndRestoreBackup(android.net.Uri.fromFile(validFile))
+            assertTrue("Second restore should succeed", secondRestore.isSuccess)
+            assertEquals(1, db.galleryDao().observeAlbums().first().size)
+            assertEquals(1, db.playerLibraryDao().observePlaylists().first().size)
+            assertEquals(1, db.downloadDao().observeHistory().first().size)
+            assertEquals(1, db.playerLibraryDao().observeAllFavorites().first().size)
+
+            assertTrue(repo.validateAndRestoreBackup(android.net.Uri.fromFile(badChecksumFile)).isFailure)
+            assertTrue(repo.validateAndRestoreBackup(android.net.Uri.fromFile(badVersionFile)).isFailure)
+        } finally {
+            validFile.delete()
+            badChecksumFile.delete()
+            badVersionFile.delete()
         }
     }
 }

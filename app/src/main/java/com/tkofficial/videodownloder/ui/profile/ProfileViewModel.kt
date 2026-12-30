@@ -128,6 +128,9 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     private val _isTestingAllApis = MutableStateFlow(false)
     val isTestingAllApis: StateFlow<Boolean> = _isTestingAllApis.asStateFlow()
 
+    private val _backupInProgress = MutableStateFlow(false)
+    val backupInProgress: StateFlow<Boolean> = _backupInProgress.asStateFlow()
+
     private suspend fun locString(@StringRes resId: Int, vararg args: Any): String {
         val lang = prefsRepo.settingsFlow.first().language
         return LocaleHelper.getLocalizedString(app, lang, resId, *args)
@@ -683,6 +686,10 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    suspend fun decryptVaultPhotoBytesForPager(item: VaultMetadataEntity): ByteArray? {
+        return vaultRepo.decryptVaultBytes(item).getOrNull()
+    }
+
     fun closeVaultPreview() {
         _decryptedPreviewBytes.value = null
         _decryptedVideoFile.value = null
@@ -846,18 +853,30 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
 
     // Backup & Restore
     fun exportBackup(destUri: Uri) {
+        if (_backupInProgress.value) return
         viewModelScope.launch {
-            backupRepo.exportBackupToUri(destUri)
-                .onSuccess { _statusMessage.value = locString(R.string.msg_backup_saved, it.itemCount) }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: locString(R.string.msg_backup_fail) }
+            _backupInProgress.value = true
+            try {
+                backupRepo.exportBackupToUri(destUri)
+                    .onSuccess { _statusMessage.value = locString(R.string.msg_backup_saved, it.itemCount) }
+                    .onFailure { _statusMessage.value = it.localizedMessage ?: locString(R.string.msg_backup_fail) }
+            } finally {
+                _backupInProgress.value = false
+            }
         }
     }
 
     fun restoreBackup(sourceUri: Uri) {
+        if (_backupInProgress.value) return
         viewModelScope.launch {
-            backupRepo.validateAndRestoreBackup(sourceUri)
-                .onSuccess { count -> _statusMessage.value = locString(R.string.msg_restored_count, count) }
-                .onFailure { _statusMessage.value = it.localizedMessage ?: locString(R.string.msg_restore_fail) }
+            _backupInProgress.value = true
+            try {
+                backupRepo.validateAndRestoreBackup(sourceUri)
+                    .onSuccess { count -> _statusMessage.value = locString(R.string.backup_restored_summary, count) }
+                    .onFailure { _statusMessage.value = it.localizedMessage ?: locString(R.string.msg_restore_fail) }
+            } finally {
+                _backupInProgress.value = false
+            }
         }
     }
 }

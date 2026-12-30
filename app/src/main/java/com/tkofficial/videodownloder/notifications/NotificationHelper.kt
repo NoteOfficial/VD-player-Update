@@ -95,26 +95,60 @@ class NotificationHelper(
         } else true
     }
 
-    fun buildForegroundSummaryNotification(activeCount: Int): android.app.Notification {
+    fun buildForegroundSummaryNotification(
+        activeCount: Int,
+        topItem: DownloadEntity? = null
+    ): android.app.Notification {
         val openIntent = PendingIntent.getActivity(
             context,
             0,
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("navigate_tab", "home")
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(context, CHANNEL_ACTIVE)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ACTIVE)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(str(R.string.app_name))
-            .setContentText(str(R.string.notif_downloads_summary, activeCount))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setGroup(GROUP_DOWNLOADS)
             .setGroupSummary(true)
             .setContentIntent(openIntent)
-            .build()
+
+        if (topItem != null) {
+            val cleanTitle = FormatUtils.cleanDisplayTitle(topItem.title.ifBlank { topItem.fileName })
+            val total = topItem.totalBytes
+            val downloaded = topItem.downloadedBytes
+            val percent = if (total > 0L) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else 0
+            val indeterminate = total <= 0L
+            val etaText = if (topItem.etaSeconds > 0L) {
+                " • ${str(R.string.eta_prefix, FormatUtils.formatEta(topItem.etaSeconds))}"
+            } else ""
+            val speedText = if (topItem.speedBytesPerSec > 0L) {
+                " • ${FormatUtils.formatSpeed(topItem.speedBytesPerSec)}"
+            } else ""
+            val summaryTitle = if (activeCount > 1) {
+                "${str(R.string.notif_downloads_summary, activeCount)}"
+            } else {
+                cleanTitle
+            }
+            val summaryText = if (activeCount > 1) {
+                "$cleanTitle • $percent%$speedText$etaText"
+            } else {
+                "$percent%$speedText$etaText"
+            }
+            builder.setContentTitle(summaryTitle)
+                .setContentText(summaryText)
+                .setSubText("$percent%")
+                .setProgress(100, percent, indeterminate)
+        } else {
+            builder.setContentTitle(str(R.string.app_name))
+                .setContentText(str(R.string.notif_downloads_summary, activeCount))
+        }
+
+        return builder.build()
     }
 
     fun notifyDownloadProgress(entity: DownloadEntity) {

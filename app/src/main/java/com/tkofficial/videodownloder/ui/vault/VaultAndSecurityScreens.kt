@@ -1,6 +1,7 @@
 package com.tkofficial.videodownloder.ui.vault
 
 import android.graphics.BitmapFactory
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,20 +14,27 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -52,23 +60,33 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -113,6 +131,18 @@ fun VaultScreen(
     var pinInput by remember { mutableStateOf("") }
     var deleteConfirmItem by remember { mutableStateOf<VaultMetadataEntity?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val hostActivity = remember(context) { context.findActivity() }
+    val latestHideRecents by rememberUpdatedState(settings.hideThumbnailsInRecents)
+
+    // Strictly block screenshots and screen recording while inside the Private Vault
+    DisposableEffect(hostActivity, settings.hideThumbnailsInRecents) {
+        hostActivity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            if (!latestHideRecents) {
+                hostActivity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
 
     val vaultPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -235,14 +265,20 @@ fun VaultScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        VaPrimaryButton(
-                            text = stringResource(R.string.vault_import_media),
-                            icon = Icons.Rounded.Add,
-                            onClick = {
-                                vaultPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            VaPrimaryButton(
+                                text = stringResource(R.string.vault_import_media),
+                                icon = Icons.Rounded.Add,
+                                onClick = {
+                                    vaultPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            VaStatusChip(
+                                label = stringResource(R.string.vault_screenshot_blocked),
+                                color = tokens.success
+                            )
+                        }
                     }
 
                     if (vaultItems.isEmpty()) {
@@ -293,36 +329,173 @@ fun VaultScreen(
         }
     }
 
-    decryptedPreview?.let { (meta, bytes) ->
-        val bitmapState = androidx.compose.runtime.produceState<android.graphics.Bitmap?>(initialValue = null, bytes) {
-            value = withContext(Dispatchers.Default) {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                while ((bounds.outWidth / sample) > 2048 || (bounds.outHeight / sample) > 2048) {
-                    sample *= 2
-                }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-            }
+    decryptedPreview?.let { (meta, initialBytes) ->
+        val photoItems = remember(vaultItems, meta) {
+            vaultItems.filter { it.mediaType != "VIDEO" }.ifEmpty { listOf(meta) }
         }
+        val initialPage = remember(photoItems, meta.id) {
+            photoItems.indexOfFirst { it.id == meta.id }.coerceAtLeast(0)
+        }
+        val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { photoItems.size })
+        var isCurrentZoomed by remember { mutableStateOf(false) }
+
         Dialog(
             onDismissRequest = viewModel::closeVaultPreview,
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                bitmapState.value?.let { bmp ->
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = meta.originalName,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
+            // Apply FLAG_SECURE to the Dialog's own Window as well (Dialogs don't inherit Activity window flags)
+            val dialogView = LocalView.current
+            DisposableEffect(dialogView) {
+                val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
+                dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                onDispose {
+                    dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
-                VaIconButton(
-                    onClick = viewModel::closeVaultPreview,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .navigationBarsPadding()
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !isCurrentZoomed,
+                    key = { page -> photoItems[page].id },
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    val pageItem = photoItems[page]
+                    val pageBytesState = produceState<ByteArray?>(
+                        initialValue = if (pageItem.id == meta.id) initialBytes else null,
+                        pageItem.id
+                    ) {
+                        if (pageItem.id == meta.id) {
+                            value = initialBytes
+                        } else {
+                            value = viewModel.decryptVaultPhotoBytesForPager(pageItem)
+                        }
+                    }
+                    val bitmapState = produceState<android.graphics.Bitmap?>(
+                        initialValue = null,
+                        pageBytesState.value
+                    ) {
+                        val bytes = pageBytesState.value ?: return@produceState
+                        value = withContext(Dispatchers.Default) {
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                            var sample = 1
+                            while ((bounds.outWidth / sample) > 2048 || (bounds.outHeight / sample) > 2048) {
+                                sample *= 2
+                            }
+                            BitmapFactory.decodeByteArray(
+                                bytes,
+                                0,
+                                bytes.size,
+                                BitmapFactory.Options().apply { inSampleSize = sample }
+                            )
+                        }
+                    }
+
+                    var zoom by remember(pageItem.id) { mutableFloatStateOf(1f) }
+                    var offsetX by remember(pageItem.id) { mutableFloatStateOf(0f) }
+                    var offsetY by remember(pageItem.id) { mutableFloatStateOf(0f) }
+
+                    LaunchedEffect(pagerState.currentPage, zoom) {
+                        if (pagerState.currentPage == page) {
+                            isCurrentZoomed = zoom > 1.05f
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(pageItem.id) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        if (zoom > 1.05f) {
+                                            zoom = 1f
+                                            offsetX = 0f
+                                            offsetY = 0f
+                                        } else {
+                                            zoom = 2.5f
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(pageItem.id, zoom > 1.05f) {
+                                if (zoom > 1.05f) {
+                                    detectTransformGestures { _, pan, gestureZoom, _ ->
+                                        val nextZoom = (zoom * gestureZoom).coerceIn(1f, 4f)
+                                        zoom = nextZoom
+                                        if (nextZoom <= 1.05f) {
+                                            offsetX = 0f
+                                            offsetY = 0f
+                                        } else {
+                                            offsetX = (offsetX + pan.x).coerceIn(-600f, 600f)
+                                            offsetY = (offsetY + pan.y).coerceIn(-600f, 600f)
+                                        }
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        bitmapState.value?.let { bmp ->
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = pageItem.originalName,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer(
+                                        scaleX = zoom,
+                                        scaleY = zoom,
+                                        translationX = offsetX,
+                                        translationY = offsetY
+                                    )
+                            )
+                        }
+                    }
+                }
+
+                val currentMeta = photoItems.getOrNull(pagerState.currentPage) ?: meta
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
+                            )
+                        )
+                        .statusBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.btn_close), tint = Color.White)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = currentMeta.originalName,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (photoItems.size > 1) {
+                                "${pagerState.currentPage + 1} / ${photoItems.size} • ${stringResource(R.string.viewer_swipe_photo_hint)}"
+                            } else {
+                                stringResource(R.string.vault_screenshot_blocked)
+                            },
+                            color = Color.White.copy(alpha = 0.78f),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    VaIconButton(onClick = viewModel::closeVaultPreview) {
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.btn_close), tint = Color.White)
+                    }
                 }
             }
         }
@@ -443,9 +616,9 @@ fun SecurityCenterScreen(
                     VaCard {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                if (rep.packageValid && rep.keystoreAvailable) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
+                                if (rep.packageValid && rep.keystoreAvailable && rep.developerIdentityValid) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
                                 contentDescription = null,
-                                tint = if (rep.packageValid) tokens.success else tokens.danger
+                                tint = if (rep.packageValid && rep.developerIdentityValid) tokens.success else tokens.danger
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.sec_integrity_audit), style = MaterialTheme.typography.titleLarge)
@@ -453,7 +626,9 @@ fun SecurityCenterScreen(
                         Spacer(Modifier.height(10.dp))
                         val pkgStatus = stringResource(if (rep.packageValid) R.string.sec_verified else R.string.sec_mismatch)
                         val ksStatus = stringResource(if (rep.keystoreAvailable) R.string.sec_active else R.string.sec_unavailable)
+                        val devStatus = stringResource(if (rep.developerIdentityValid) R.string.sec_verified else R.string.sec_mismatch)
                         Text(stringResource(R.string.sec_package_name, rep.packageName, pkgStatus), style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.sec_dev_identity_label, devStatus), style = MaterialTheme.typography.bodyMedium)
                         Text(stringResource(R.string.sec_keystore_label, ksStatus), style = MaterialTheme.typography.bodyMedium)
                         Text(stringResource(R.string.sec_debuggable, rep.isDebuggableBuild.toString()), style = MaterialTheme.typography.bodyMedium)
                         Text(stringResource(R.string.sec_debugger, rep.isDebuggerAttached.toString()), style = MaterialTheme.typography.bodyMedium)

@@ -207,6 +207,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _musicQueue = MutableStateFlow<List<DeviceMediaItem>>(emptyList())
     val musicQueue: StateFlow<List<DeviceMediaItem>> = _musicQueue.asStateFlow()
 
+    private val _activeVideoPlaylist = MutableStateFlow<List<DeviceMediaItem>>(emptyList())
+    val activeVideoPlaylist: StateFlow<List<DeviceMediaItem>> = _activeVideoPlaylist.asStateFlow()
+
     private var controller: MediaController? = null
     private var isConnectingController = false
     private val pendingControllerActions = mutableListOf<(MediaController) -> Unit>()
@@ -452,6 +455,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun addPickedAudio(uris: List<Uri>) {
         _pickedAudioUris.value = _pickedAudioUris.value + uris.map { it.toString() }
+    }
+
+    fun setActiveVideoPlaylist(playlist: List<DeviceMediaItem>) {
+        _activeVideoPlaylist.value = playlist
     }
 
     fun playMusicQueue(queue: List<DeviceMediaItem>, startIndex: Int = 0) {

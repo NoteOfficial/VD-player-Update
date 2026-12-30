@@ -839,3 +839,119 @@ fun WaveLineAnalysisLoader(
     }
 }
 
+/**
+ * 6. Compact Horizontal Wave Progress Bar
+ * Continuously rippling dual sine wave line used on active/queued download cards.
+ */
+@Composable
+fun WaveLineProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    animated: Boolean = true,
+    primaryColor: Color = LocalVaTokens.current.primaryAccent,
+    secondaryColor: Color = LocalVaTokens.current.secondaryAccent,
+    tertiaryColor: Color = LocalVaTokens.current.tertiaryAccent
+) {
+    val reduceMotion = LocalVaTokens.current.reduceMotion
+    val clamped = progress.coerceIn(0f, 1f)
+    val smoothProgress by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 280, easing = FastOutSlowInEasing),
+        label = "dl_wave_progress"
+    )
+    val phase = if (reduceMotion || !animated) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "dl_wave_bar")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "dl_wave_phase"
+        )
+        value
+    }
+
+    val trackPath = remember { Path() }
+    val fillPath = remember { Path() }
+    val echoPath = remember { Path() }
+
+    Canvas(modifier = modifier.fillMaxWidth().height(16.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val midY = h / 2f
+        val amp = h * 0.28f
+        val steps = 40
+        val fillX = (w * smoothProgress.coerceAtLeast(0.03f)).coerceIn(0f, w)
+
+        trackPath.reset()
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val x = w * t
+            val y = midY + sin(t * 5.5f * PI.toFloat() - phase * 0.6f) * (amp * 0.45f)
+            if (i == 0) trackPath.moveTo(x, y) else trackPath.lineTo(x, y)
+        }
+        drawPath(
+            path = trackPath,
+            color = primaryColor.copy(alpha = 0.20f),
+            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+        )
+
+        val fillSteps = (steps * (fillX / w).coerceAtLeast(0.08f)).toInt().coerceAtLeast(6)
+        echoPath.reset()
+        for (i in 0..fillSteps) {
+            val t = i.toFloat() / fillSteps
+            val x = fillX * t
+            val normX = if (w > 0f) x / w else 0f
+            val y = midY + sin(normX * 6f * PI.toFloat() - phase * 1.2f + 1.5f) * (amp * 0.72f)
+            if (i == 0) echoPath.moveTo(x, y) else echoPath.lineTo(x, y)
+        }
+        drawPath(
+            path = echoPath,
+            brush = Brush.horizontalGradient(
+                colors = listOf(secondaryColor.copy(alpha = 0.45f), tertiaryColor.copy(alpha = 0.40f)),
+                startX = 0f,
+                endX = fillX.coerceAtLeast(1f)
+            ),
+            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+        )
+
+        fillPath.reset()
+        var headY = midY
+        for (i in 0..fillSteps) {
+            val t = i.toFloat() / fillSteps
+            val x = fillX * t
+            val normX = if (w > 0f) x / w else 0f
+            val y = midY + sin(normX * 6f * PI.toFloat() - phase * 1.6f) * amp
+            if (i == 0) fillPath.moveTo(x, y) else fillPath.lineTo(x, y)
+            if (i == fillSteps) headY = y
+        }
+        drawPath(
+            path = fillPath,
+            brush = Brush.horizontalGradient(
+                colors = listOf(primaryColor, secondaryColor, tertiaryColor),
+                startX = 0f,
+                endX = fillX.coerceAtLeast(1f)
+            ),
+            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+        )
+
+        if (animated) {
+            drawCircle(
+                color = primaryColor.copy(alpha = 0.35f),
+                radius = 6.dp.toPx(),
+                center = Offset(fillX, headY)
+            )
+            drawCircle(
+                color = Color.White,
+                radius = 2.8.dp.toPx(),
+                center = Offset(fillX, headY)
+            )
+        }
+    }
+}
+
+

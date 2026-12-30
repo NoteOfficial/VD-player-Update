@@ -119,6 +119,7 @@ import com.tkofficial.videodownloder.ui.components.LiquidWaveFillLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.WaveLineAnalysisLoader
+import com.tkofficial.videodownloder.ui.components.WaveLineProgressBar
 import com.tkofficial.videodownloder.ui.components.VaIconButton
 import com.tkofficial.videodownloder.ui.components.VaLogoEmblem
 import com.tkofficial.videodownloder.ui.components.VaOutlinedButton
@@ -557,6 +558,8 @@ private fun HomeSmartDownloaderSection(
     val analysisProgress by viewModel.analysisProgress.collectAsStateWithLifecycle()
     val analysisStatusText by viewModel.analysisStatusText.collectAsStateWithLifecycle()
     val isBatchProcessing by viewModel.isBatchProcessing.collectAsStateWithLifecycle()
+    val isEnqueuing by viewModel.isEnqueuing.collectAsStateWithLifecycle()
+    val activeDownloads by viewModel.activeDownloads.collectAsStateWithLifecycle()
 
     VaCard(highlighted = true) {
         Row(
@@ -680,6 +683,7 @@ private fun HomeSmartDownloaderSection(
                         is UiState.Success -> {
                             AnalyzedMediaPreview(
                                 media = st.data,
+                                isStarting = isEnqueuing,
                                 onDownloadOption = { opt -> viewModel.enqueueAnalyzedOption(st.data, opt, 0L) },
                                 onScheduleOption = { opt -> onScheduleOption(st.data, opt) }
                             )
@@ -687,6 +691,42 @@ private fun HomeSmartDownloaderSection(
                         UiState.Idle -> {}
                     }
                 }
+            }
+        }
+
+        // Live animated download indicator directly inside the downloader card
+        val downloadingItems = remember(activeDownloads) {
+            activeDownloads.filter { it.status == "DOWNLOADING" || it.status == "QUEUED" }
+        }
+        AnimatedVisibility(visible = isEnqueuing || downloadingItems.isNotEmpty()) {
+            val totalKnown = downloadingItems.filter { it.totalBytes > 0L }
+            val aggregateProgress = if (totalKnown.isNotEmpty()) {
+                val dlSum = totalKnown.sumOf { it.downloadedBytes.coerceAtLeast(0L) }.toFloat()
+                val totSum = totalKnown.sumOf { it.totalBytes }.toFloat().coerceAtLeast(1f)
+                (dlSum / totSum).coerceIn(0.05f, 1f)
+            } else {
+                0.28f
+            }
+            val totalSpeed = downloadingItems.sumOf { it.speedBytesPerSec.coerceAtLeast(0L) }
+            val bannerText = when {
+                isEnqueuing && downloadingItems.isEmpty() -> stringResource(R.string.download_starting_anim)
+                downloadingItems.size == 1 -> {
+                    val only = downloadingItems.first()
+                    val spd = if (only.speedBytesPerSec > 0L) " • ${FormatUtils.formatSpeed(only.speedBytesPerSec)}" else ""
+                    "${FormatUtils.cleanDisplayTitle(only.title, only.fileName).take(26)}$spd"
+                }
+                else -> stringResource(
+                    R.string.download_active_banner,
+                    downloadingItems.size,
+                    FormatUtils.formatSpeed(totalSpeed)
+                )
+            }
+            Column(modifier = Modifier.padding(top = 12.dp)) {
+                WaveLineAnalysisLoader(
+                    progress = aggregateProgress,
+                    statusText = bannerText,
+                    modifier = Modifier.fillMaxWidth().testTag("live_download_wave_banner")
+                )
             }
         }
     }
@@ -854,6 +894,7 @@ private fun StatMiniBlock(label: String, value: String, color: Color, modifier: 
 @Composable
 private fun AnalyzedMediaPreview(
     media: AnalyzedMedia,
+    isStarting: Boolean,
     onDownloadOption: (MediaFormatOption) -> Unit,
     onScheduleOption: (MediaFormatOption) -> Unit
 ) {
@@ -936,14 +977,16 @@ private fun AnalyzedMediaPreview(
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             VaPrimaryButton(
-                text = stringResource(R.string.btn_download_now),
+                text = if (isStarting) stringResource(R.string.download_starting_anim) else stringResource(R.string.btn_download_now),
                 icon = Icons.Rounded.Download,
+                enabled = !isStarting,
                 onClick = { onDownloadOption(selectedOption) },
                 modifier = Modifier.weight(1f),
                 testTag = "confirm_download_btn"
             )
             VaOutlinedButton(
                 onClick = { onScheduleOption(selectedOption) },
+                enabled = !isStarting,
                 modifier = Modifier.height(50.dp),
                 shape = RoundedCornerShape(tokens.smallRadius)
             ) {
@@ -1054,12 +1097,20 @@ private fun DownloadItemCard(
 
         if (item.status in setOf("DOWNLOADING", "PAUSED", "QUEUED")) {
             Spacer(Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                color = tokens.primaryAccent,
-                trackColor = tokens.elevatedSurface
-            )
+            if (item.status == "DOWNLOADING" || item.status == "QUEUED") {
+                WaveLineProgressBar(
+                    progress = if (item.status == "QUEUED" && progress <= 0f) 0.08f else progress,
+                    animated = item.status == "DOWNLOADING",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                    color = tokens.warning,
+                    trackColor = tokens.elevatedSurface
+                )
+            }
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),

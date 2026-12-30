@@ -41,6 +41,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -87,6 +89,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,6 +128,7 @@ import com.tkofficial.videodownloder.ui.components.VaTextButton
 import com.tkofficial.videodownloder.ui.themes.LocalVaTokens
 import com.tkofficial.videodownloder.utilities.FormatUtils
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 
 private fun mediaThumbData(item: DownloadedMediaEntity): FastMediaThumb {
@@ -169,7 +173,8 @@ fun GalleryScreen(
     slideshowSeconds: Int,
     showFileNames: Boolean,
     snackbarHostState: SnackbarHostState,
-    onPlayVideo: (uri: String, title: String) -> Unit
+    onPlayVideo: (uri: String, title: String) -> Unit,
+    onSetVideoPlaylist: (List<com.tkofficial.videodownloder.models.DeviceMediaItem>) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -558,6 +563,18 @@ fun GalleryScreen(
                                 if (hasAnySelection) {
                                     viewModel.toggleSelection(item.id)
                                 } else if (item.mediaType == "VIDEO") {
+                                    val vidPlaylist = mediaList.filter { it.mediaType == "VIDEO" }.map { v ->
+                                        com.tkofficial.videodownloder.models.DeviceMediaItem(
+                                            id = v.id.toString(),
+                                            uriString = mediaPlayUri(v),
+                                            title = v.title,
+                                            fileName = v.fileName,
+                                            folderName = "",
+                                            durationMs = v.durationMs,
+                                            isVideo = true
+                                        )
+                                    }
+                                    onSetVideoPlaylist(vidPlaylist)
                                     onPlayVideo(mediaPlayUri(item), item.title)
                                 } else {
                                     viewerItem = item
@@ -580,6 +597,18 @@ fun GalleryScreen(
                             listThumbShape = listThumbShape,
                             onOpen = {
                                 if (item.mediaType == "VIDEO") {
+                                    val vidPlaylist = mediaList.filter { it.mediaType == "VIDEO" }.map { v ->
+                                        com.tkofficial.videodownloder.models.DeviceMediaItem(
+                                            id = v.id.toString(),
+                                            uriString = mediaPlayUri(v),
+                                            title = v.title,
+                                            fileName = v.fileName,
+                                            folderName = "",
+                                            durationMs = v.durationMs,
+                                            isVideo = true
+                                        )
+                                    }
+                                    onSetVideoPlaylist(vidPlaylist)
                                     onPlayVideo(mediaPlayUri(item), item.title)
                                 } else {
                                     viewerItem = item
@@ -594,36 +623,31 @@ fun GalleryScreen(
         }
     }
 
-    // Fullscreen Image Viewer with Pinch-to-Zoom, Double-Tap Zoom, Prev/Next & Actions
+    // Fullscreen Swipeable Image Viewer (HorizontalPager + Pinch-to-Zoom + Double-Tap Zoom)
     viewerItem?.let { current ->
         val photosList = remember(mediaList) { mediaList.filter { it.mediaType == "PHOTO" } }
-        val currentIdx = remember(photosList, current.id) { photosList.indexOfFirst { it.id == current.id } }
+        val effectivePhotos = if (photosList.isEmpty()) listOf(current) else photosList
+        val startIdx = remember(effectivePhotos, current.id) {
+            effectivePhotos.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
+        }
         FullscreenImageViewerDialog(
-            item = current,
-            positionLabel = if (currentIdx >= 0 && photosList.size > 1) "${currentIdx + 1}/${photosList.size}" else null,
-            hasPrev = currentIdx > 0,
-            hasNext = currentIdx in 0 until (photosList.size - 1),
-            onPrev = {
-                if (currentIdx > 0) viewerItem = photosList[currentIdx - 1]
-            },
-            onNext = {
-                if (currentIdx in 0 until (photosList.size - 1)) viewerItem = photosList[currentIdx + 1]
-            },
+            photos = effectivePhotos,
+            initialIndex = startIdx,
             onDismiss = { viewerItem = null },
-            onFavorite = {
-                viewModel.toggleFavorite(current)
-                viewerItem = current.copy(isFavorite = !current.isFavorite)
+            onFavorite = { target ->
+                viewModel.toggleFavorite(target)
+                viewerItem = target.copy(isFavorite = !target.isFavorite)
             },
-            onShare = { viewModel.shareItem(current) },
-            onRename = { renameTarget = current },
-            onCopy = { viewModel.copyItemToAlbum(current, current.albumId) },
-            onMoveToVault = {
-                viewModel.moveToPrivateVault(current)
+            onShare = { target -> viewModel.shareItem(target) },
+            onRename = { target -> renameTarget = target },
+            onCopy = { target -> viewModel.copyItemToAlbum(target, target.albumId) },
+            onMoveToVault = { target ->
+                viewModel.moveToPrivateVault(target)
                 viewerItem = null
             },
-            onDetails = { detailsTarget = current },
-            onDelete = {
-                viewModel.moveToTrash(listOf(current.id))
+            onDetails = { target -> detailsTarget = target },
+            onDelete = { target ->
+                viewModel.moveToTrash(listOf(target.id))
                 viewerItem = null
             }
         )
@@ -791,23 +815,30 @@ fun GalleryScreen(
 
 @Composable
 private fun FullscreenImageViewerDialog(
-    item: DownloadedMediaEntity,
-    positionLabel: String?,
-    hasPrev: Boolean,
-    hasNext: Boolean,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
+    photos: List<DownloadedMediaEntity>,
+    initialIndex: Int,
     onDismiss: () -> Unit,
-    onFavorite: () -> Unit,
-    onShare: () -> Unit,
-    onRename: () -> Unit,
-    onCopy: () -> Unit,
-    onMoveToVault: () -> Unit,
-    onDetails: () -> Unit,
-    onDelete: () -> Unit
+    onFavorite: (DownloadedMediaEntity) -> Unit,
+    onShare: (DownloadedMediaEntity) -> Unit,
+    onRename: (DownloadedMediaEntity) -> Unit,
+    onCopy: (DownloadedMediaEntity) -> Unit,
+    onMoveToVault: (DownloadedMediaEntity) -> Unit,
+    onDetails: (DownloadedMediaEntity) -> Unit,
+    onDelete: (DownloadedMediaEntity) -> Unit
 ) {
-    var scale by remember(item.id) { mutableFloatStateOf(1f) }
-    var offset by remember(item.id) { mutableStateOf(Offset.Zero) }
+    val safeInitial = initialIndex.coerceIn(0, (photos.size - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(initialPage = safeInitial, pageCount = { photos.size })
+    val scope = rememberCoroutineScope()
+    var isCurrentZoomed by remember { mutableStateOf(false) }
+
+    val currentItem = photos.getOrElse(pagerState.currentPage) { photos.first() }
+    val hasPrev = pagerState.currentPage > 0
+    val hasNext = pagerState.currentPage < photos.lastIndex
+    val positionLabel = if (photos.size > 1) "${pagerState.currentPage + 1} / ${photos.size}" else null
+
+    LaunchedEffect(pagerState.currentPage) {
+        isCurrentZoomed = false
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -820,77 +851,99 @@ private fun FullscreenImageViewerDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .pointerInput(item.id) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            if (scale > 1.2f) {
-                                scale = 1f
-                                offset = Offset.Zero
-                            } else {
-                                scale = 2.5f
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !isCurrentZoomed,
+                key = { page -> photos[page].id },
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val pageItem = photos[page]
+                var scale by remember(pageItem.id) { mutableFloatStateOf(1f) }
+                var offset by remember(pageItem.id) { mutableStateOf(Offset.Zero) }
+                val viewerContext = LocalContext.current
+                val viewerReq = remember(pageItem.id, pageItem.filePath, pageItem.contentUri) {
+                    ImageRequest.Builder(viewerContext)
+                        .data(mediaViewerData(pageItem))
+                        .size(1920)
+                        .crossfade(true)
+                        .build()
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(pageItem.id) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (scale > 1.2f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        scale = 2.5f
+                                    }
+                                    if (page == pagerState.currentPage) {
+                                        isCurrentZoomed = scale > 1.05f
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(pageItem.id) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(1f, 5f)
+                                if (nextScale != scale || scale > 1.05f) {
+                                    scale = nextScale
+                                    offset = if (scale > 1.02f) offset + pan else Offset.Zero
+                                    if (page == pagerState.currentPage) {
+                                        isCurrentZoomed = scale > 1.05f
+                                    }
+                                }
                             }
                         }
+                ) {
+                    SubcomposeAsyncImage(
+                        model = viewerReq,
+                        contentDescription = pageItem.title,
+                        contentScale = ContentScale.Fit,
+                        loading = {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                ScallopedStarburstLoader(size = 64.dp)
+                            }
+                        },
+                        error = {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(
+                                        Icons.Rounded.BrokenImage,
+                                        contentDescription = stringResource(R.string.image_load_error),
+                                        tint = Color.White.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(56.dp)
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.image_load_error),
+                                        color = Color.White.copy(alpha = 0.8f),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offset.x,
+                                translationY = offset.y
+                            )
                     )
                 }
-                .pointerInput(item.id) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        scale = (scale * zoom).coerceIn(1f, 5f)
-                        if (scale > 1f) {
-                            offset += pan
-                        } else {
-                            offset = Offset.Zero
-                        }
-                    }
-                }
-        ) {
-            val viewerContext = LocalContext.current
-            val viewerReq = remember(item.id, item.filePath, item.contentUri) {
-                ImageRequest.Builder(viewerContext)
-                    .data(mediaViewerData(item))
-                    .size(1920)
-                    .crossfade(true)
-                    .build()
             }
-            SubcomposeAsyncImage(
-                model = viewerReq,
-                contentDescription = item.title,
-                contentScale = ContentScale.Fit,
-                loading = {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        ScallopedStarburstLoader(size = 64.dp)
-                    }
-                },
-                error = {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                Icons.Rounded.BrokenImage,
-                                contentDescription = stringResource(R.string.image_load_error),
-                                tint = Color.White.copy(alpha = 0.7f),
-                                modifier = Modifier.size(56.dp)
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = stringResource(R.string.image_load_error),
-                                color = Color.White.copy(alpha = 0.8f),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = offset.x,
-                        translationY = offset.y
-                    )
-            )
 
             if (hasPrev) {
                 VaIconButton(
-                    onClick = onPrev,
+                    onClick = {
+                        scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                    },
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .displayCutoutPadding()
@@ -907,7 +960,9 @@ private fun FullscreenImageViewerDialog(
 
             if (hasNext) {
                 VaIconButton(
-                    onClick = onNext,
+                    onClick = {
+                        scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                    },
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .displayCutoutPadding()
@@ -934,9 +989,13 @@ private fun FullscreenImageViewerDialog(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(item.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(currentItem.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (positionLabel != null) {
-                        Text(positionLabel, color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            "$positionLabel • ${stringResource(R.string.viewer_swipe_photo_hint)}",
+                            color = Color.White.copy(alpha = 0.72f),
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
                 }
                 VaIconButton(onClick = onDismiss) {
@@ -955,29 +1014,29 @@ private fun FullscreenImageViewerDialog(
                     .padding(vertical = 8.dp, horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                VaIconButton(onClick = onFavorite) {
+                VaIconButton(onClick = { onFavorite(currentItem) }) {
                     Icon(
-                        if (item.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        if (currentItem.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = stringResource(R.string.gallery_favorite),
-                        tint = if (item.isFavorite) Color.Red else Color.White
+                        tint = if (currentItem.isFavorite) Color.Red else Color.White
                     )
                 }
-                VaIconButton(onClick = onShare) {
+                VaIconButton(onClick = { onShare(currentItem) }) {
                     Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share), tint = Color.White)
                 }
-                VaIconButton(onClick = onRename) {
+                VaIconButton(onClick = { onRename(currentItem) }) {
                     Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = stringResource(R.string.action_rename), tint = Color.White)
                 }
-                VaIconButton(onClick = onCopy) {
+                VaIconButton(onClick = { onCopy(currentItem) }) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.gallery_copy), tint = Color.White)
                 }
-                VaIconButton(onClick = onMoveToVault) {
+                VaIconButton(onClick = { onMoveToVault(currentItem) }) {
                     Icon(Icons.Rounded.Lock, contentDescription = stringResource(R.string.gallery_move_to_vault), tint = Color.White)
                 }
-                VaIconButton(onClick = onDetails) {
+                VaIconButton(onClick = { onDetails(currentItem) }) {
                     Icon(Icons.Rounded.Info, contentDescription = stringResource(R.string.action_details), tint = Color.White)
                 }
-                VaIconButton(onClick = onDelete) {
+                VaIconButton(onClick = { onDelete(currentItem) }) {
                     Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.action_delete), tint = Color(0xFFFF6B6B))
                 }
             }

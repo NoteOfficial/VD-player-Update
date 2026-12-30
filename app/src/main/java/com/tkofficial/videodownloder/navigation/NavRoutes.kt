@@ -21,4 +21,8 @@ sealed interface AppRoute
 @Serializable data object SecurityCenterRoute : AppRoute
 @Serializable data object LegalLicensesRoute : AppRoute
 @Serializable data object DownloadHistoryRoute : AppRoute
-@Serializable data class VideoPlaybackRoute(val mediaUri: String, val title: String) : AppRoute
+@Serializable data class VideoPlaybackRoute(
+    val mediaUri: String,
+    val title: String,
+    val isVaultMedia: Boolean = false
+) : AppRoute

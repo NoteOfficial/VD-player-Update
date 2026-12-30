@@ -437,6 +437,7 @@ class MainActivity : AppCompatActivity() {
                                             slideshowSeconds = settings.gallerySlideshowSeconds,
                                             showFileNames = settings.galleryShowFileNames,
                                             snackbarHostState = snackbarHostState,
+                                            onSetVideoPlaylist = { playerViewModel.setActiveVideoPlaylist(it) },
                                             onPlayVideo = { uri, title ->
                                                 navController.navigate(VideoPlaybackRoute(uri, title))
                                             }
@@ -505,7 +506,7 @@ class MainActivity : AppCompatActivity() {
                                             viewModel = profileViewModel,
                                             snackbarHostState = snackbarHostState,
                                             onPlayDecryptedVideo = { uri, title ->
-                                                navController.navigate(VideoPlaybackRoute(uri, title))
+                                                navController.navigate(VideoPlaybackRoute(uri, title, isVaultMedia = true))
                                             },
                                             onBack = { navController.popBackStack() }
                                         )
@@ -580,6 +581,7 @@ class MainActivity : AppCompatActivity() {
                                             playerViewModel = playerViewModel,
                                             isInPipMode = isInPipModeState.value,
                                             snackbarHostState = snackbarHostState,
+                                            isVaultMedia = route.isVaultMedia,
                                             onBack = { navController.popBackStack() }
                                         )
                                     }

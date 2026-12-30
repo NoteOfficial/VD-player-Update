@@ -700,4 +700,14 @@
     <string name="analysis_stage_connecting">सर्वर से कनेक्ट हो रहा है…</string>
     <string name="analysis_stage_extracting">मीडिया जानकारी निकाली जा रही है…</string>
     <string name="analysis_batch_progress">जांच हो रही है %1$d / %2$d…</string>
+    <string name="download_starting_anim">डाउनलोड शुरू हो रहा है…</string>
+    <string name="download_active_banner">%1$d फ़ाइलें डाउनलोड हो रही हैं • %2$s</string>
+    <string name="viewer_swipe_photo_hint">दाएं/बाएं स्वाइप करें</string>
+    <string name="viewer_swipe_video_hint">ऊपर/नीचे स्वाइप करें</string>
+    <string name="vp_prev_video">पिछला वीडियो</string>
+    <string name="vp_next_video">अगला वीडियो</string>
+    <string name="vault_screenshot_blocked">स्क्रीनशॉट और स्क्रीन रिकॉर्डिंग ब्लॉक है</string>
+    <string name="sec_dev_identity_label">डेवलपर पहचान अखंडता: %1$s</string>
+    <string name="backup_working">बैकअप सुरक्षित रूप से प्रोसेस हो रहा है…</string>
+    <string name="backup_restored_summary">बैकअप सत्यापित — %1$d नए/अपडेट किए गए आइटम पुनर्स्थापित।</string>
 </resources>
