@@ -240,4 +240,130 @@ object FormatUtils {
         }
         return uri.lastPathSegment ?: "media_${System.currentTimeMillis()}"
     }
+
+    /**
+     * Normalizes a real media format label from API metadata (supports up to 8K / 4320p).
+     * Never fabricates resolutions higher than the reported metadata.
+     */
+    fun normalizeQualityLabel(
+        rawQuality: String?,
+        height: Long? = null,
+        width: Long? = null,
+        isAudio: Boolean = false,
+        abrKbps: Long? = null,
+        labelHint: String? = null
+    ): String {
+        val combined = "${rawQuality.orEmpty()} ${labelHint.orEmpty()}".lowercase(Locale.US)
+        if (isAudio) {
+            val detectedKbps = abrKbps?.takeIf { it > 0L }
+                ?: Regex("""(\d{2,4})\s*k(?:bps)?""").find(combined)?.groupValues?.get(1)?.toLongOrNull()
+            return if (detectedKbps != null && detectedKbps in 16L..2000L) {
+                "Audio ${detectedKbps}kbps"
+            } else if (combined.contains("flac") || combined.contains("lossless")) {
+                "Lossless Audio"
+            } else if (combined.contains("mp3")) {
+                "MP3 Audio"
+            } else {
+                "Best Audio"
+            }
+        }
+
+        // Handle both landscape (width x height) and portrait vertical videos (TikTok/Reels: e.g. 2160x3840)
+        val dimMax = maxOf(height ?: 0L, width ?: 0L)
+        val dimMin = if ((height ?: 0L) > 0L && (width ?: 0L) > 0L) minOf(height!!, width!!) else dimMax
+        val isNoWm = combined.contains("no wm") || combined.contains("nowatermark") || combined.contains("no watermark")
+        val wmSuffix = if (isNoWm) " (No WM)" else ""
+
+        // Use shorter edge for standard resolution naming when both edges are known (e.g. 1080x1920 -> 1080p, 2160x3840 -> 4K)
+        val effectiveP = when {
+            dimMin > 0L -> dimMin
+            else -> Regex("""(\d{3,4})\s*p""").find(combined)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        }
+
+        return when {
+            effectiveP >= 4320L || combined.contains("8k") || combined.contains("4320") -> "8K$wmSuffix"
+            effectiveP >= 2160L || combined.contains("4k") || combined.contains("2160") || combined.contains("uhd") -> "4K$wmSuffix"
+            effectiveP >= 1440L || combined.contains("2k") || combined.contains("1440") || combined.contains("qhd") -> "2K$wmSuffix"
+            effectiveP >= 1080L || combined.contains("1080") || combined.contains("fhd") || combined.contains("full hd") -> "1080p$wmSuffix"
+            effectiveP >= 720L || combined.contains("720") -> "720p$wmSuffix"
+            effectiveP >= 540L || combined.contains("540") -> "540p$wmSuffix"
+            effectiveP >= 480L || combined.contains("480") -> "480p$wmSuffix"
+            effectiveP >= 360L || combined.contains("360") -> "360p$wmSuffix"
+            effectiveP >= 240L || combined.contains("240") -> "240p$wmSuffix"
+            effectiveP >= 144L || combined.contains("144") -> "144p$wmSuffix"
+            isNoWm -> "HD No WM"
+            combined.contains("hd") -> "HD"
+            combined.contains("sd") || combined.contains("watermark") -> "SD"
+            !rawQuality.isNullOrBlank() -> rawQuality.trim().take(24)
+            else -> "Original"
+        }
+    }
+
+    /** Computes sort priority so highest real video resolution comes first, then best audio bitrate. */
+    fun qualitySortRank(
+        quality: String,
+        mimeType: String,
+        label: String = "",
+        estimatedBytes: Long = -1L
+    ): Int {
+        val m = mimeType.lowercase(Locale.US)
+        val text = "$quality $label".lowercase(Locale.US)
+        val isAudio = m.startsWith("audio/") || (text.contains("audio") && !m.startsWith("video/"))
+        val isImage = m.startsWith("image/")
+
+        if (isImage) {
+            val resBoost = when {
+                text.contains("8k") || text.contains("4320") -> 40
+                text.contains("4k") || text.contains("2160") -> 30
+                text.contains("original") -> 25
+                else -> 10
+            }
+            return 500 + resBoost
+        }
+
+        if (isAudio) {
+            val kbps = Regex("""(\d{2,4})\s*k(?:bps)?""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val base = when {
+                text.contains("lossless") || m.contains("flac") -> 380
+                kbps > 0 -> (100 + kbps.coerceAtMost(320) * 0.8f).toInt()
+                text.contains("best") -> 260
+                m.contains("mpeg") || text.contains("mp3") -> 220
+                else -> 180
+            }
+            return base
+        }
+
+        val noWmBonus = if (text.contains("no wm") || text.contains("nowatermark") || text.contains("no watermark")) 20 else 0
+        val base = when {
+            text.contains("8k") || text.contains("4320") -> 1800
+            text.contains("4k") || text.contains("2160") || text.contains("uhd") -> 1600
+            text.contains("2k") || text.contains("1440") || text.contains("qhd") -> 1400
+            text.contains("1080") || text.contains("fhd") || text.contains("full hd") -> 1200
+            text.contains("720") -> 1000
+            text.contains("hd") -> 950
+            text.contains("540") -> 860
+            text.contains("480") -> 800
+            text.contains("360") -> 700
+            text.contains("sd") -> 650
+            text.contains("240") -> 600
+            text.contains("144") -> 550
+            text.contains("original") || text.contains("primary") || text.contains("default") -> 920
+            else -> 760
+        }
+        val sizeBonus = if (estimatedBytes > 0L) (estimatedBytes / (2L * 1024L * 1024L)).toInt().coerceIn(0, 15) else 0
+        return base + noWmBonus + sizeBonus
+    }
+
+    /** Removes duplicate URLs and sorts options strictly highest real quality first (video -> image -> audio). */
+    fun sortAndDedupeOptions(options: List<com.tkofficial.videodownloder.models.MediaFormatOption>): List<com.tkofficial.videodownloder.models.MediaFormatOption> {
+        val seenUrls = LinkedHashSet<String>()
+        return options
+            .filter { opt -> opt.downloadUrl.isNotBlank() && seenUrls.add(opt.downloadUrl.trim()) }
+            .sortedWith(
+                compareByDescending<com.tkofficial.videodownloder.models.MediaFormatOption> {
+                    qualitySortRank(it.quality, it.mimeType, it.label, it.estimatedBytes)
+                }.thenByDescending { it.estimatedBytes }
+            )
+            .mapIndexed { idx, opt -> opt.copy(id = "opt_$idx") }
+    }
 }

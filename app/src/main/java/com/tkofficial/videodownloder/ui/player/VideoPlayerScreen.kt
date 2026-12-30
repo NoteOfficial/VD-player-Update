@@ -223,6 +223,7 @@ fun VideoPlayerScreen(
 
     val exoPlayer = remember(settings.videoDecoderMode) {
         val rf = DefaultRenderersFactory(context).apply {
+            setEnableDecoderFallback(true)
             setExtensionRendererMode(
                 if (settings.videoDecoderMode == DecoderMode.PREFER_EXTENSION)
                     DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
@@ -231,8 +232,9 @@ fun VideoPlayerScreen(
             )
         }
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(10_000, 30_000, 500, 1_500)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBufferDurationsMs(15_000, 45_000, 750, 2_000)
+            .setTargetBufferBytes(64 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         ExoPlayer.Builder(context, rf)
             .setLoadControl(loadControl)

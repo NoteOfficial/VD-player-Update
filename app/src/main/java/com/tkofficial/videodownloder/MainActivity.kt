@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
@@ -75,10 +76,12 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.media3.common.Player
+import com.tkofficial.videodownloder.ui.components.LiveMiniVideoPreview
+import com.tkofficial.videodownloder.ui.components.TopNotificationHost
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -200,6 +203,7 @@ class MainActivity : AppCompatActivity() {
     private var forceRelockSignal = mutableLongStateOf(0L)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        DeveloperIdentity.enforceIntegrityOrCrash(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
@@ -650,6 +654,12 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     }
+
+                    // Theme-matched floating top notification overlay (replaces bottom white snackbar)
+                    TopNotificationHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
                 }
                 }
             }
@@ -767,7 +777,6 @@ private fun MainNavigationChromeScaffold(
 
             Scaffold(
                 containerColor = tokens.background,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = if (onVideoRoute) {
                     WindowInsets(0)
                 } else {
@@ -801,6 +810,9 @@ private fun MainNavigationChromeScaffold(
 private data class MiniBarMeta(
     val title: String = "",
     val artist: String = "",
+    val uri: String = "",
+    val albumArtUri: String? = null,
+    val isVideo: Boolean = false,
     val isPlaying: Boolean = false
 )
 
@@ -812,21 +824,32 @@ private fun GlobalMiniMusicBarHost(
     val tokens = LocalVaTokens.current
     val meta by remember(playerViewModel) {
         playerViewModel.playbackUi
-            .map { MiniBarMeta(it.currentTitle, it.currentArtist, it.isPlaying) }
+            .map {
+                MiniBarMeta(
+                    title = it.currentTitle,
+                    artist = it.currentArtist,
+                    uri = it.currentUri,
+                    albumArtUri = it.currentAlbumArtUri,
+                    isVideo = it.isVideo,
+                    isPlaying = it.isPlaying
+                )
+            }
             .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = MiniBarMeta())
+    val activePlayer by playerViewModel.activePlayer.collectAsStateWithLifecycle()
+
     AnimatedVisibility(
         visible = meta.title.isNotBlank(),
         enter = fadeIn(tween(tokens.animDurationMs)),
         exit = fadeOut(tween(tokens.animDurationMs))
     ) {
         GlobalMiniMusicBar(
-            title = meta.title,
-            artist = meta.artist,
-            isPlaying = meta.isPlaying,
+            meta = meta,
+            activePlayer = activePlayer,
             onOpenPlayer = onOpenPlayer,
             onTogglePlayPause = playerViewModel::togglePlayPause,
             onSkipNext = playerViewModel::skipNext,
+            onClose = playerViewModel::stopAndDismissPlayback,
             progressContent = { GlobalMiniMusicProgress(playerViewModel) }
         )
     }
@@ -852,12 +875,12 @@ private fun GlobalMiniMusicProgress(playerViewModel: PlayerViewModel) {
 
 @Composable
 private fun GlobalMiniMusicBar(
-    title: String,
-    artist: String,
-    isPlaying: Boolean,
+    meta: MiniBarMeta,
+    activePlayer: Player?,
     onOpenPlayer: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
+    onClose: () -> Unit,
     progressContent: @Composable () -> Unit
 ) {
     val tokens = LocalVaTokens.current
@@ -865,7 +888,7 @@ private fun GlobalMiniMusicBar(
         onClick = onOpenPlayer,
         highlighted = true,
         lightweight = true,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -873,20 +896,22 @@ private fun GlobalMiniMusicBar(
     ) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
+                LiveMiniVideoPreview(
+                    player = activePlayer,
+                    isVideo = meta.isVideo,
+                    mediaUri = meta.uri,
+                    albumArtUri = meta.albumArtUri,
+                    title = meta.title,
+                    thumbSizePx = 220,
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(tokens.elevatedSurface),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = tokens.iconTint, modifier = Modifier.size(20.dp))
-                }
+                        .size(width = if (meta.isVideo) 58.dp else 40.dp, height = 40.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(meta.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        artist.ifBlank { stringResource(R.string.app_name) },
+                        meta.artist.ifBlank { stringResource(R.string.app_name) },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -895,13 +920,24 @@ private fun GlobalMiniMusicBar(
                 }
                 VaIconButton(onClick = onTogglePlayPause, animatePress = false) {
                     Icon(
-                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        if (meta.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = stringResource(R.string.player_play_pause),
                         tint = tokens.primaryAccent
                     )
                 }
                 VaIconButton(onClick = onSkipNext, animatePress = false) {
                     Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.player_next))
+                }
+                VaIconButton(
+                    onClick = onClose,
+                    animatePress = false,
+                    modifier = Modifier.testTag("global_mini_player_close")
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.btn_close),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             progressContent()

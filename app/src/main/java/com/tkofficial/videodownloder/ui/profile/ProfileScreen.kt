@@ -116,15 +116,9 @@ fun ProfileScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        painter = painterResource(id = DeveloperIdentity.DEVELOPER_PHOTO_RES),
-                        contentDescription = DeveloperIdentity.DEVELOPER_NAME,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(80.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black)
-                            .border(2.5.dp, tokens.primaryAccent, CircleShape)
+                    com.tkofficial.videodownloder.ui.components.VdProfileLogo(
+                        size = 80.dp,
+                        contentDescriptionText = DeveloperIdentity.DEVELOPER_NAME
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {

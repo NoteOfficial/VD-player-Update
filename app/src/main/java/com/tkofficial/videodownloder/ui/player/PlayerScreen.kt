@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -1236,8 +1238,15 @@ private fun MusicTrackCard(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(song.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val displayArtist = if (song.artist.isBlank() || song.artist.equals("<unknown>", true)) song.folderName.ifBlank { "Music" } else song.artist
+                val displayAlbum = if (song.album.isBlank() || song.album.equals("<unknown>", true)) song.folderName.ifBlank { "Music" } else song.album
+                val subtitle = if (displayArtist.equals(displayAlbum, true)) {
+                    "$displayArtist • ${FormatUtils.formatDuration(song.durationMs)}"
+                } else {
+                    "$displayArtist • $displayAlbum • ${FormatUtils.formatDuration(song.durationMs)}"
+                }
                 Text(
-                    "${song.artist} • ${song.album} • ${FormatUtils.formatDuration(song.durationMs)}",
+                    subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1277,15 +1286,15 @@ private fun PlayerMiniBarHost(
     onExpand: () -> Unit
 ) {
     val tokens = LocalVaTokens.current
-    val context = LocalContext.current
     val playbackUi by viewModel.playbackUi.collectAsStateWithLifecycle()
+    val activePlayer by viewModel.activePlayer.collectAsStateWithLifecycle()
 
     AnimatedVisibility(visible = playbackUi.currentTitle.isNotBlank()) {
         VaCard(
             onClick = onExpand,
             highlighted = true,
             lightweight = true,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -1293,36 +1302,17 @@ private fun PlayerMiniBarHost(
         ) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
+                    com.tkofficial.videodownloder.ui.components.LiveMiniVideoPreview(
+                        player = activePlayer,
+                        isVideo = playbackUi.isVideo,
+                        mediaUri = playbackUi.currentUri,
+                        albumArtUri = playbackUi.currentAlbumArtUri,
+                        title = playbackUi.currentTitle,
+                        thumbSizePx = 220,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(width = if (playbackUi.isVideo) 64.dp else 44.dp, height = 44.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(tokens.elevatedSurface),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = tokens.iconTint)
-                        val artReq = remember(playbackUi.currentUri, playbackUi.currentAlbumArtUri) {
-                            ImageRequest.Builder(context)
-                                .data(
-                                    FastMediaThumb(
-                                        uriString = playbackUi.currentUri.ifBlank { playbackUi.currentAlbumArtUri.orEmpty() },
-                                        isAudio = true,
-                                        fallbackArtUri = playbackUi.currentAlbumArtUri
-                                    )
-                                )
-                                .size(160)
-                                .crossfade(false)
-                                .build()
-                        }
-                        if (playbackUi.currentUri.isNotBlank() || !playbackUi.currentAlbumArtUri.isNullOrBlank()) {
-                            AsyncImage(
-                                model = artReq,
-                                contentDescription = playbackUi.currentTitle,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
+                    )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(playbackUi.currentTitle, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1330,7 +1320,8 @@ private fun PlayerMiniBarHost(
                             playbackUi.currentArtist.ifBlank { stringResource(R.string.app_name) },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     VaIconButton(onClick = viewModel::skipPrevious, animatePress = false) {
@@ -1345,6 +1336,17 @@ private fun PlayerMiniBarHost(
                     }
                     VaIconButton(onClick = viewModel::skipNext, animatePress = false) {
                         Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.player_next))
+                    }
+                    VaIconButton(
+                        onClick = viewModel::stopAndDismissPlayback,
+                        animatePress = false,
+                        modifier = Modifier.testTag("mini_player_close_btn")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.btn_close),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
                 if (playbackUi.durationMs > 0L) {
@@ -1372,8 +1374,8 @@ private fun PlayerFullMusicSheetHost(
     onPickLyrics: () -> Unit
 ) {
     val tokens = LocalVaTokens.current
-    val context = LocalContext.current
     val playbackUi by viewModel.playbackUi.collectAsStateWithLifecycle()
+    val activePlayer by viewModel.activePlayer.collectAsStateWithLifecycle()
     val musicQueue by viewModel.musicQueue.collectAsStateWithLifecycle()
 
     ModalBottomSheet(
@@ -1386,35 +1388,28 @@ private fun PlayerFullMusicSheetHost(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .size(160.dp)
+            val previewModifier = if (playbackUi.isVideo) {
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(20.dp))
+            } else {
+                Modifier
+                    .size(168.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(tokens.heroGradient),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Album, contentDescription = null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(80.dp))
-                val sheetArtReq = remember(playbackUi.currentUri, playbackUi.currentAlbumArtUri) {
-                    ImageRequest.Builder(context)
-                        .data(
-                            FastMediaThumb(
-                                uriString = playbackUi.currentUri.ifBlank { playbackUi.currentAlbumArtUri.orEmpty() },
-                                isAudio = true,
-                                fallbackArtUri = playbackUi.currentAlbumArtUri
-                            )
-                        )
-                        .size(512)
-                        .build()
-                }
-                if (playbackUi.currentUri.isNotBlank() || !playbackUi.currentAlbumArtUri.isNullOrBlank()) {
-                    AsyncImage(
-                        model = sheetArtReq,
-                        contentDescription = playbackUi.currentTitle,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
             }
+            com.tkofficial.videodownloder.ui.components.LiveMiniVideoPreview(
+                player = activePlayer,
+                isVideo = playbackUi.isVideo,
+                mediaUri = playbackUi.currentUri,
+                albumArtUri = playbackUi.currentAlbumArtUri,
+                title = playbackUi.currentTitle,
+                thumbSizePx = 720,
+                useAlbumIcon = !playbackUi.isVideo,
+                iconSize = 80.dp,
+                fitMode = playbackUi.isVideo,
+                modifier = previewModifier.background(tokens.heroGradient)
+            )
 
             Spacer(Modifier.height(14.dp))
             Text(playbackUi.currentTitle, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

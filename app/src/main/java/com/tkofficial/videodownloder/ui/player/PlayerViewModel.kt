@@ -50,6 +50,7 @@ data class PlaybackUiState(
     val currentArtist: String = "",
     val currentUri: String = "",
     val currentAlbumArtUri: String? = null,
+    val isVideo: Boolean = false,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -210,6 +211,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _activeVideoPlaylist = MutableStateFlow<List<DeviceMediaItem>>(emptyList())
     val activeVideoPlaylist: StateFlow<List<DeviceMediaItem>> = _activeVideoPlaylist.asStateFlow()
 
+    private val _activePlayer = MutableStateFlow<Player?>(null)
+    val activePlayer: StateFlow<Player?> = _activePlayer.asStateFlow()
+
     private var controller: MediaController? = null
     private var isConnectingController = false
     private val pendingControllerActions = mutableListOf<(MediaController) -> Unit>()
@@ -330,6 +334,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             runCatching {
                 val ctrl = future.get()
                 controller = ctrl
+                _activePlayer.value = ctrl
                 val listener = object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         syncControllerState()
@@ -404,13 +409,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun syncControllerState() {
         val ctrl = controller ?: return
         val item = ctrl.currentMediaItem
+        val resolvedUri = item?.requestMetadata?.mediaUri?.toString()
+            ?: item?.localConfiguration?.uri?.toString().orEmpty()
+        val rawArtist = item?.mediaMetadata?.artist?.toString().orEmpty()
+        val cleanArtist = if (rawArtist.equals("<unknown>", ignoreCase = true)) "VD Player" else rawArtist
+        val mime = item?.localConfiguration?.mimeType.orEmpty().lowercase()
+        val lowerUri = resolvedUri.lowercase()
+        val isVideoItem = item != null && (
+            item.mediaMetadata.extras?.getBoolean("is_video") == true ||
+                rawArtist.equals("Background Video Audio", ignoreCase = true) ||
+                mime.startsWith("video/") ||
+                lowerUri.contains("/video/") ||
+                listOf(".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".3gp").any { lowerUri.substringBefore('?').endsWith(it) }
+            )
         _playbackUi.value = _playbackUi.value.copy(
             currentMediaId = item?.mediaId,
             currentTitle = item?.mediaMetadata?.title?.toString().orEmpty(),
-            currentArtist = item?.mediaMetadata?.artist?.toString().orEmpty(),
-            currentUri = item?.requestMetadata?.mediaUri?.toString()
-                ?: item?.localConfiguration?.uri?.toString().orEmpty(),
+            currentArtist = cleanArtist,
+            currentUri = resolvedUri,
             currentAlbumArtUri = item?.mediaMetadata?.artworkUri?.toString(),
+            isVideo = isVideoItem,
             isPlaying = ctrl.isPlaying,
             positionMs = ctrl.currentPosition.coerceAtLeast(0L),
             durationMs = ctrl.duration.coerceAtLeast(0L),
@@ -490,6 +508,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playVideoAsBackgroundAudio(video: DeviceMediaItem, startPositionMs: Long = 0L) {
+        val extras = android.os.Bundle().apply { putBoolean("is_video", true) }
         val mediaItem = MediaItem.Builder()
             .setMediaId(video.id)
             .setUri(video.uriString)
@@ -497,14 +516,38 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 MediaMetadata.Builder()
                     .setTitle(video.title)
                     .setArtist("Background Video Audio")
+                    .setExtras(extras)
                     .build()
             )
             .build()
+        _playbackUi.value = _playbackUi.value.copy(
+            currentMediaId = video.id,
+            currentTitle = video.title,
+            currentArtist = "Background Video Audio",
+            currentUri = video.uriString,
+            currentAlbumArtUri = null,
+            isVideo = true
+        )
         withController { ctrl ->
             ctrl.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
             ctrl.prepare()
             ctrl.play()
         }
+    }
+
+    fun stopAndDismissPlayback() {
+        stopProgressTicker()
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        controller?.let { ctrl ->
+            runCatching {
+                ctrl.pause()
+                ctrl.stop()
+                ctrl.clearMediaItems()
+            }
+        }
+        _musicQueue.value = emptyList()
+        _playbackUi.value = PlaybackUiState()
     }
 
     fun togglePlayPause() {
@@ -651,6 +694,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         controllerListener?.let { controller?.removeListener(it) }
         controller?.release()
         controller = null
+        _activePlayer.value = null
         super.onCleared()
     }
 }

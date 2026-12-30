@@ -276,6 +276,12 @@ fun HomeScreen(
             HomeStatsCard(viewModel = viewModel)
         }
 
+        // Live animated download loading card with media preview right BELOW Recent Activity & Stats
+        item(key = "home_live_download_banner", contentType = "live_dl_banner") {
+            val isEnqueuing by viewModel.isEnqueuing.collectAsStateWithLifecycle()
+            LiveDownloadWaveBanner(viewModel = viewModel, isEnqueuing = isEnqueuing)
+        }
+
         // D. Advanced Download Manager Tabs
         item(key = "home_dm_tabs", contentType = "tabs") {
             HomeDownloadsTabRow(viewModel = viewModel)
@@ -693,8 +699,6 @@ private fun HomeSmartDownloaderSection(
             }
         }
 
-        // Live animated download indicator isolated in its own composable so typing/buttons don't recompose
-        LiveDownloadWaveBanner(viewModel = viewModel, isEnqueuing = isEnqueuing)
     }
 }
 
@@ -703,39 +707,135 @@ private fun LiveDownloadWaveBanner(
     viewModel: HomeViewModel,
     isEnqueuing: Boolean
 ) {
+    val tokens = LocalVaTokens.current
+    val context = LocalContext.current
     val activeDownloads by viewModel.activeDownloads.collectAsStateWithLifecycle()
+    val lastPreview by viewModel.lastEnqueuedPreview.collectAsStateWithLifecycle()
     val downloadingItems = remember(activeDownloads) {
         activeDownloads.filter { it.status == "DOWNLOADING" || it.status == "QUEUED" }
     }
     AnimatedVisibility(visible = isEnqueuing || downloadingItems.isNotEmpty()) {
+        val primaryItem = downloadingItems.firstOrNull()
         val totalKnown = downloadingItems.filter { it.totalBytes > 0L }
         val aggregateProgress = if (totalKnown.isNotEmpty()) {
             val dlSum = totalKnown.sumOf { it.downloadedBytes.coerceAtLeast(0L) }.toFloat()
             val totSum = totalKnown.sumOf { it.totalBytes }.toFloat().coerceAtLeast(1f)
-            (dlSum / totSum).coerceIn(0.05f, 1f)
+            (dlSum / totSum).coerceIn(0.04f, 1f)
+        } else if (isEnqueuing && downloadingItems.isEmpty()) {
+            0.12f
         } else {
-            0.28f
+            0.25f
         }
+        val percentInt = (aggregateProgress * 100f).toInt().coerceIn(0, 100)
         val totalSpeed = downloadingItems.sumOf { it.speedBytesPerSec.coerceAtLeast(0L) }
-        val bannerText = when {
-            isEnqueuing && downloadingItems.isEmpty() -> stringResource(R.string.download_starting_anim)
-            downloadingItems.size == 1 -> {
-                val only = downloadingItems.first()
-                val spd = if (only.speedBytesPerSec > 0L) " • ${FormatUtils.formatSpeed(only.speedBytesPerSec)}" else ""
-                "${FormatUtils.cleanDisplayTitle(only.title, only.fileName).take(26)}$spd"
-            }
+        val previewThumbUrl = primaryItem?.thumbnailUrl?.takeIf { it.isNotBlank() } ?: lastPreview?.second
+        val previewMediaType = primaryItem?.mediaType ?: lastPreview?.third ?: "VIDEO"
+        val displayTitle = when {
+            isEnqueuing && downloadingItems.isEmpty() ->
+                lastPreview?.first?.ifBlank { stringResource(R.string.download_starting_anim) }
+                    ?: stringResource(R.string.download_starting_anim)
+            downloadingItems.size == 1 && primaryItem != null ->
+                FormatUtils.cleanDisplayTitle(primaryItem.title, primaryItem.fileName).take(40)
             else -> stringResource(
                 R.string.download_active_banner,
                 downloadingItems.size,
                 FormatUtils.formatSpeed(totalSpeed)
             )
         }
-        Column(modifier = Modifier.padding(top = 12.dp)) {
-            WaveLineAnalysisLoader(
-                progress = aggregateProgress,
-                statusText = bannerText,
-                modifier = Modifier.fillMaxWidth().testTag("live_download_wave_banner")
-            )
+        val metaLine = when {
+            isEnqueuing && downloadingItems.isEmpty() -> stringResource(R.string.download_starting_anim)
+            downloadingItems.size == 1 && primaryItem != null -> {
+                val sizeStr = if (primaryItem.totalBytes > 0L) {
+                    "${FormatUtils.formatBytes(primaryItem.downloadedBytes)} / ${FormatUtils.formatBytes(primaryItem.totalBytes)}"
+                } else {
+                    FormatUtils.formatBytes(primaryItem.downloadedBytes)
+                }
+                val speedStr = if (primaryItem.speedBytesPerSec > 0L) " • ${FormatUtils.formatSpeed(primaryItem.speedBytesPerSec)}" else ""
+                val etaStr = if (primaryItem.etaSeconds > 0L) " • ${FormatUtils.formatEta(primaryItem.etaSeconds)}" else ""
+                "$sizeStr$speedStr$etaStr"
+            }
+            else -> "${FormatUtils.formatSpeed(totalSpeed)} • $percentInt%"
+        }
+
+        VaCard(
+            highlighted = true,
+            lightweight = true,
+            contentPadding = PaddingValues(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("live_download_wave_banner")
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(tokens.elevatedSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = when (previewMediaType) {
+                            "AUDIO" -> Icons.Rounded.AudioFile
+                            "IMAGE" -> Icons.Rounded.Image
+                            else -> Icons.Rounded.VideoFile
+                        },
+                        contentDescription = null,
+                        tint = tokens.iconTint,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    if (!previewThumbUrl.isNullOrBlank()) {
+                        val req = remember(previewThumbUrl) {
+                            ImageRequest.Builder(context)
+                                .data(previewThumbUrl)
+                                .allowRgb565(true)
+                                .size(220)
+                                .crossfade(false)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = req,
+                            contentDescription = displayTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.36f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        OrbitalAuroraLoader(size = 38.dp)
+                        Text(
+                            text = "$percentInt%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = displayTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.primaryAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    WaveLineProgressBar(
+                        progress = aggregateProgress,
+                        animated = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
     }
 }
@@ -877,16 +977,24 @@ private fun HomeDownloadsTabRow(viewModel: HomeViewModel) {
             Tab(
                 selected = selectedTab == tab,
                 onClick = { viewModel.selectTab(tab) },
-                text = {
+                modifier = Modifier.testTag("dm_tab_${tab.name.lowercase()}")
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
                         text = title,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (selectedTab == tab) tokens.primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                },
-                modifier = Modifier.testTag("dm_tab_${tab.name.lowercase()}")
-            )
+                }
+            }
         }
     }
 }
@@ -911,37 +1019,38 @@ private fun AnalyzedMediaPreview(
 
     VaCard(contentPadding = PaddingValues(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (media.thumbnailUrl != null) {
-                val thumbCtx = LocalContext.current
-                val thumbReq = remember(media.thumbnailUrl) {
-                    ImageRequest.Builder(thumbCtx)
-                        .data(media.thumbnailUrl)
-                        .size(256)
-                        .build()
-                }
-                AsyncImage(
-                    model = thumbReq,
-                    contentDescription = media.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))
+            Box(
+                modifier = Modifier
+                    .size(68.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(tokens.elevatedSurface),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = when (media.mediaCategory) {
+                        MediaCategory.VIDEO -> Icons.Rounded.VideoFile
+                        MediaCategory.AUDIO -> Icons.Rounded.AudioFile
+                        MediaCategory.IMAGE -> Icons.Rounded.Image
+                        else -> Icons.Rounded.Download
+                    },
+                    contentDescription = null,
+                    tint = tokens.iconTint
                 )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(tokens.elevatedSurface),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = when (media.mediaCategory) {
-                            MediaCategory.VIDEO -> Icons.Rounded.VideoFile
-                            MediaCategory.AUDIO -> Icons.Rounded.AudioFile
-                            MediaCategory.IMAGE -> Icons.Rounded.Image
-                            else -> Icons.Rounded.Download
-                        },
-                        contentDescription = null,
-                        tint = tokens.iconTint
+                if (!media.thumbnailUrl.isNullOrBlank()) {
+                    val thumbCtx = LocalContext.current
+                    val thumbReq = remember(media.thumbnailUrl) {
+                        ImageRequest.Builder(thumbCtx)
+                            .data(media.thumbnailUrl)
+                            .allowRgb565(true)
+                            .size(256)
+                            .crossfade(true)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = thumbReq,
+                        contentDescription = media.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }
@@ -954,10 +1063,16 @@ private fun AnalyzedMediaPreview(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(4.dp))
-                VaStatusChip(
-                    label = if (media.supportsRange) stringResource(R.string.range_supported) else stringResource(R.string.range_unsupported),
-                    color = if (media.supportsRange) tokens.success else tokens.warning
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    VaStatusChip(
+                        label = selectedOption.quality,
+                        color = tokens.primaryAccent
+                    )
+                    VaStatusChip(
+                        label = if (media.supportsRange) stringResource(R.string.range_supported) else stringResource(R.string.range_unsupported),
+                        color = if (media.supportsRange) tokens.success else tokens.warning
+                    )
+                }
             }
         }
 
@@ -968,10 +1083,15 @@ private fun AnalyzedMediaPreview(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 media.options.forEach { opt ->
+                    val chipText = if (opt.label.contains(opt.quality, ignoreCase = true)) {
+                        opt.label
+                    } else {
+                        "${opt.quality} • ${opt.label}"
+                    }
                     FilterChip(
                         selected = selectedOption.id == opt.id,
                         onClick = { selectedOption = opt },
-                        label = { Text("${opt.quality} (${opt.label})") }
+                        label = { Text(chipText, maxLines = 1) }
                     )
                 }
             }
@@ -1028,54 +1148,73 @@ private fun DownloadItemCard(
 
     VaCard(lightweight = true, contentPadding = PaddingValues(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (item.status == "DOWNLOADING") {
-                Box(modifier = Modifier.size(50.dp), contentAlignment = Alignment.Center) {
-                    OrbitalAuroraLoader(size = 48.dp)
-                    Text(
-                        text = "$percentInt%",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(tokens.elevatedSurface),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = when (item.mediaType) {
+                        "VIDEO" -> Icons.Rounded.VideoFile
+                        "AUDIO" -> Icons.Rounded.AudioFile
+                        "IMAGE" -> Icons.Rounded.Image
+                        else -> Icons.Rounded.Download
+                    },
+                    contentDescription = null,
+                    tint = tokens.iconTint
+                )
+                val itemContext = LocalContext.current
+                if (item.status == "COMPLETED" && item.mediaType in setOf("IMAGE", "VIDEO")) {
+                    val thumbModel = remember(item.localPath, item.id, item.mediaType) {
+                        ImageRequest.Builder(itemContext)
+                            .data(
+                                FastMediaThumb(
+                                    uriString = android.net.Uri.fromFile(File(item.localPath)).toString(),
+                                    filePath = item.localPath,
+                                    isVideo = item.mediaType == "VIDEO"
+                                )
+                            )
+                            .allowRgb565(true)
+                            .size(200)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = thumbModel,
+                        contentDescription = item.fileName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (!item.thumbnailUrl.isNullOrBlank()) {
+                    val remoteThumb = remember(item.thumbnailUrl) {
+                        ImageRequest.Builder(itemContext)
+                            .data(item.thumbnailUrl)
+                            .allowRgb565(true)
+                            .size(200)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = remoteThumb,
+                        contentDescription = item.fileName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(tokens.elevatedSurface),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (item.status == "COMPLETED" && item.mediaType in setOf("IMAGE", "VIDEO")) {
-                        val itemContext = LocalContext.current
-                        val thumbModel = remember(item.localPath, item.id, item.mediaType) {
-                            ImageRequest.Builder(itemContext)
-                                .data(
-                                    FastMediaThumb(
-                                        uriString = android.net.Uri.fromFile(File(item.localPath)).toString(),
-                                        filePath = item.localPath,
-                                        isVideo = item.mediaType == "VIDEO"
-                                    )
-                                )
-                                .size(200)
-                                .crossfade(false)
-                                .build()
-                        }
-                        AsyncImage(
-                            model = thumbModel,
-                            contentDescription = item.fileName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(
-                            imageVector = when (item.mediaType) {
-                                "VIDEO" -> Icons.Rounded.VideoFile
-                                "AUDIO" -> Icons.Rounded.AudioFile
-                                "IMAGE" -> Icons.Rounded.Image
-                                else -> Icons.Rounded.Download
-                            },
-                            contentDescription = null,
-                            tint = tokens.iconTint
+                if (item.status == "DOWNLOADING") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.42f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        OrbitalAuroraLoader(size = 38.dp)
+                        Text(
+                            text = "$percentInt%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
                         )
                     }
                 }

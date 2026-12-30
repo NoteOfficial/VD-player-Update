@@ -505,23 +505,40 @@ class LinkAnalyzer(
                                 "audioUrl", "audio_url", "streamUrl", "stream_url", "link", "file", "src", "href", "uri"
                             )
                             val height = item.longVal("height")
-                            val quality = firstNonBlankStr(
-                                item,
-                                "quality", "resolution", "format_note", "format", "label", "type"
-                            ) ?: if (height != null && height > 0) "${height}p" else null
+                            val width = item.longVal("width")
+                            val abrRaw = item.longVal("abr") ?: item.longVal("audioBitrate") ?: item.longVal("audio_bitrate")
+                            val abrKbps = abrRaw?.let { if (it > 2000L) it / 1000L else it }
                             val mime = firstNonBlankStr(
                                 item,
                                 "mimeType", "mime_type", "contentType", "content_type", "mime"
                             ) ?: ext?.let { mimeFromExtension(it) }
                                 ?: if (key == "audio" || item.str("vcodec") == "none") "audio/mpeg" else null
-                            val label = firstNonBlankStr(item, "label", "format_note", "quality", "resolution", "name")
-                                ?: quality
+                            val isAudioOption = key == "audio" ||
+                                item.str("vcodec") == "none" ||
+                                mime?.startsWith("audio/", true) == true
+                            val rawQuality = firstNonBlankStr(
+                                item,
+                                "quality", "resolution", "format_note", "format", "label", "type"
+                            )
+                            val normalizedQuality = FormatUtils.normalizeQualityLabel(
+                                rawQuality = rawQuality,
+                                height = height,
+                                width = width,
+                                isAudio = isAudioOption,
+                                abrKbps = abrKbps,
+                                labelHint = item.str("label") ?: item.str("format_note")
+                            )
+                            val baseLabel = when {
+                                isAudioOption -> normalizedQuality
+                                !ext.isNullOrBlank() -> "${ext.uppercase()} • $normalizedQuality"
+                                else -> firstNonBlankStr(item, "label", "format_note", "name") ?: normalizedQuality
+                            }
                             val size = firstPositiveLong(
                                 item,
                                 "sizeBytes", "size_bytes", "filesize", "filesize_approx",
                                 "size", "contentLength", "content_length"
                             ) ?: -1L
-                            addOptionIfValid(itemUrl, label, quality, mime, size)
+                            addOptionIfValid(itemUrl, baseLabel, normalizedQuality, mime, size)
                         }
                         else -> Unit
                     }
@@ -550,10 +567,13 @@ class LinkAnalyzer(
 
             val hdUrl = firstNonBlankStr(obj, "hdUrl", "hd_url", "hd")
             if (hdUrl != null && hdUrl.startsWith("http", ignoreCase = true)) {
+                val objH = obj.longVal("height")
+                val objW = obj.longVal("width")
+                val normQ = FormatUtils.normalizeQualityLabel(explicitQuality ?: "HD", objH, objW, false)
                 addOptionIfValid(
                     rawCandidateUrl = hdUrl,
                     label = "HD Video",
-                    quality = explicitQuality ?: "HD",
+                    quality = normQ,
                     mimeHint = baseMime ?: "video/mp4",
                     sizeBytes = size
                 )
@@ -561,10 +581,13 @@ class LinkAnalyzer(
 
             val noWatermarkUrl = firstNonBlankStr(obj, "nowatermark", "no_watermark", "nwmplay")
             if (noWatermarkUrl != null && noWatermarkUrl.startsWith("http", ignoreCase = true)) {
+                val objH = obj.longVal("height")
+                val objW = obj.longVal("width")
+                val normQ = FormatUtils.normalizeQualityLabel(explicitQuality ?: "HD No WM", objH, objW, false, labelHint = "no watermark")
                 addOptionIfValid(
                     rawCandidateUrl = noWatermarkUrl,
-                    label = "No Watermark Video",
-                    quality = explicitQuality ?: "HD No WM",
+                    label = "No Watermark",
+                    quality = normQ,
                     mimeHint = baseMime ?: "video/mp4",
                     sizeBytes = size
                 )
@@ -572,15 +595,18 @@ class LinkAnalyzer(
 
             val mediaUrl = firstNonBlankStr(obj, "mediaUrl", "media_url")
             if (mediaUrl != null) {
-                val isHdSource = sourceHint.contains("hd") || sourceHint.contains("720") || sourceHint.contains("1080")
+                val objH = obj.longVal("height")
+                val objW = obj.longVal("width")
+                val isAudioHint = apiMediaTypeHint.equals("audio", true)
                 val qLabel = when {
-                    explicitQuality != null -> explicitQuality
-                    sourceHint.contains("1080") -> "1080p HD"
-                    sourceHint.contains("720") -> "720p HD"
-                    isHdSource -> "HD Video"
-                    apiMediaTypeHint.equals("audio", true) -> "Audio"
-                    apiMediaTypeHint.equals("image", true) -> "Image"
-                    else -> "Primary Stream"
+                    isAudioHint -> FormatUtils.normalizeQualityLabel(explicitQuality, isAudio = true, labelHint = sourceHint)
+                    apiMediaTypeHint.equals("image", true) -> "Original"
+                    else -> FormatUtils.normalizeQualityLabel(
+                        rawQuality = explicitQuality ?: sourceHint.takeIf { it.isNotBlank() },
+                        height = objH,
+                        width = objW,
+                        isAudio = false
+                    )
                 }
                 addOptionIfValid(
                     rawCandidateUrl = mediaUrl,
@@ -593,11 +619,18 @@ class LinkAnalyzer(
 
             val single = firstNonBlankStr(obj, *singleUrlKeys.toTypedArray())
             if (single != null) {
-                val q = explicitQuality ?: statusLabel
+                val objH = obj.longVal("height")
+                val objW = obj.longVal("width")
+                val normQ = FormatUtils.normalizeQualityLabel(
+                    rawQuality = explicitQuality ?: statusLabel,
+                    height = objH,
+                    width = objW,
+                    isAudio = apiMediaTypeHint.equals("audio", true)
+                )
                 addOptionIfValid(
                     rawCandidateUrl = single,
-                    label = filename ?: q ?: "Primary Stream",
-                    quality = q ?: "API Default",
+                    label = filename ?: normQ,
+                    quality = normQ,
                     mimeHint = baseMime,
                     sizeBytes = size
                 )
@@ -618,7 +651,7 @@ class LinkAnalyzer(
             if (watermarkUrl != null && watermarkUrl.startsWith("http", ignoreCase = true)) {
                 addOptionIfValid(
                     rawCandidateUrl = watermarkUrl,
-                    label = "Standard Video (Watermark)",
+                    label = "Standard (WM)",
                     quality = "SD",
                     mimeHint = baseMime ?: "video/mp4",
                     sizeBytes = -1L
@@ -628,10 +661,12 @@ class LinkAnalyzer(
             // Separate audioUrl/audio/music/mp3 string field
             val audioDirect = firstNonBlankStr(obj, "audioUrl", "audio_url", "mp3", "mp3_url", "audio", "music")
             if (audioDirect != null && audioDirect.startsWith("http", ignoreCase = true)) {
+                val abr = obj.longVal("abr") ?: obj.longVal("audioBitrate")
+                val audioQ = FormatUtils.normalizeQualityLabel("mp3", isAudio = true, abrKbps = abr?.let { if (it > 2000L) it / 1000L else it })
                 addOptionIfValid(
                     rawCandidateUrl = audioDirect,
-                    label = firstNonBlankStr(obj, "mp3_title") ?: "Audio Track (MP3)",
-                    quality = "MP3 Audio",
+                    label = firstNonBlankStr(obj, "mp3_title") ?: audioQ,
+                    quality = audioQ,
                     mimeHint = "audio/mpeg",
                     sizeBytes = -1L
                 )
@@ -691,18 +726,24 @@ class LinkAnalyzer(
                 "${rawTitle.replaceFirstChar { it.uppercase() }} ${apiContentType.replaceFirstChar { it.uppercase() }}"
             else -> rawTitle
         }
+        val nestedVideoObj = (unwrapped?.get("video") as? JsonObject) ?: (rootObj?.get("video") as? JsonObject)
         val rawThumb = firstNonBlankStr(
             unwrapped, "thumbnailUrl", "thumbnail_url", "thumbUrl", "thumb_url",
-            "thumbnail", "thumb", "cover", "poster", "image", "pic"
+            "thumbnail", "thumb", "cover", "origin_cover", "dynamic_cover", "ai_dynamic_cover",
+            "poster", "image", "pic", "preview", "previewUrl", "preview_url"
+        ) ?: firstNonBlankStr(
+            nestedVideoObj, "cover", "origin_cover", "dynamic_cover", "thumbnail", "poster"
         ) ?: firstNonBlankStr(
             rootObj, "thumbnailUrl", "thumbnail_url", "thumbUrl", "thumb_url",
-            "thumbnail", "thumb", "cover", "poster", "image", "pic"
+            "thumbnail", "thumb", "cover", "origin_cover", "dynamic_cover", "ai_dynamic_cover",
+            "poster", "image", "pic", "preview", "previewUrl", "preview_url"
         )
         val thumb = rawThumb?.let { resolveRelativeUrl(endpoint, it) }
             ?.takeIf { FormatUtils.isValidDownloadUrl(it, allowHttp = allowHttp) }
 
+        val rankedOptions = FormatUtils.sortAndDedupeOptions(collectedOptions)
         val durationMs = extractDurationMs(unwrapped) ?: extractDurationMs(rootObj)
-        val first = collectedOptions.first()
+        val first = rankedOptions.first()
         val resolvedTitle = title ?: deriveFileNameFromUrl(first.downloadUrl, first.mimeType)
         val platformLabel = if (!apiPlatform.isNullOrBlank()) {
             "${apiPlatform.replaceFirstChar { it.uppercase() }} (API)"
@@ -721,7 +762,7 @@ class LinkAnalyzer(
                 mimeType = first.mimeType,
                 mediaCategory = FormatUtils.classifyMimeType(first.mimeType, resolvedTitle),
                 supportsRange = first.supportsRange,
-                options = collectedOptions
+                options = rankedOptions
             )
         )
     }

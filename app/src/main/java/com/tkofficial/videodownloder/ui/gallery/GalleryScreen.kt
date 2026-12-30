@@ -869,7 +869,8 @@ private fun FullscreenImageViewerDialog(
                 val viewerReq = remember(pageItem.id, pageItem.filePath, pageItem.contentUri) {
                     ImageRequest.Builder(viewerContext)
                         .data(mediaViewerData(pageItem))
-                        .size(1440)
+                        .size(2560)
+                        .allowRgb565(false)
                         .crossfade(false)
                         .build()
                 }

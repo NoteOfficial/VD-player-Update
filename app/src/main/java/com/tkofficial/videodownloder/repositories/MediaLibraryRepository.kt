@@ -667,6 +667,13 @@ class MediaLibraryRepository(
                             null
                         }
 
+                        val rawArtist = cursor.getString(artistCol)?.trim().orEmpty()
+                        val rawAlbum = cursor.getString(albumCol)?.trim().orEmpty()
+                        val rawFolder = if (bucketCol >= 0) cursor.getString(bucketCol)?.trim().orEmpty() else ""
+                        val safeFolder = rawFolder.ifBlank { "Music" }
+                        val safeArtist = if (rawArtist.isBlank() || rawArtist.equals("<unknown>", ignoreCase = true)) safeFolder else rawArtist
+                        val safeAlbum = if (rawAlbum.isBlank() || rawAlbum.equals("<unknown>", ignoreCase = true)) safeFolder else rawAlbum
+
                         result.putIfAbsent(
                             uriStr,
                             DeviceMediaItem(
@@ -674,9 +681,9 @@ class MediaLibraryRepository(
                                 uriString = uriStr,
                                 title = cursor.getString(titleCol) ?: "Unknown Track",
                                 fileName = cursor.getString(nameCol) ?: "audio",
-                                folderName = if (bucketCol >= 0) cursor.getString(bucketCol) ?: "Music" else "Music",
-                                artist = cursor.getString(artistCol) ?: "Unknown Artist",
-                                album = cursor.getString(albumCol) ?: "Unknown Album",
+                                folderName = safeFolder,
+                                artist = safeArtist,
+                                album = safeAlbum,
                                 durationMs = cursor.getLong(durCol),
                                 sizeBytes = cursor.getLong(sizeCol),
                                 mimeType = cursor.getString(mimeCol) ?: "audio/*",

@@ -413,11 +413,21 @@ class DownloadManagerEngine(
                 if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) "${u.scheme}://${u.host}/" else null
             }.getOrNull()
 
-            fun buildDownloadRequest(useRange: Boolean, includeReferer: Boolean = true): Request {
+            fun buildDownloadRequest(
+                useRange: Boolean,
+                includeReferer: Boolean = true,
+                useMobileUa: Boolean = false
+            ): Request {
+                val ua = if (useMobileUa) {
+                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                } else {
+                    ApiConfigManager.BROWSER_USER_AGENT
+                }
                 return Request.Builder()
                     .url(entity.resolvedUrl)
-                    .header("User-Agent", ApiConfigManager.BROWSER_USER_AGENT)
+                    .header("User-Agent", ua)
                     .header("Accept", "*/*")
+                    .header("Accept-Language", "en-US,en;q=0.9")
                     .apply {
                         if (includeReferer && referer != null) header("Referer", referer)
                         if (useRange && existingBytes > 0L) header("Range", "bytes=$existingBytes-")
@@ -432,18 +442,26 @@ class DownloadManagerEngine(
             val client = okHttpClient.newBuilder()
                 .connectTimeout(settings.requestTimeoutSeconds.coerceIn(10, 120).toLong(), TimeUnit.SECONDS)
                 .readTimeout(settings.requestTimeoutSeconds.coerceIn(10, 120).toLong(), TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
                 .build()
 
             var initialResponse = client.newCall(buildDownloadRequest(canAttemptRange)).execute()
-            if (initialResponse.code == 416 && canAttemptRange) {
+            if ((initialResponse.code == 416 || initialResponse.code == 400) && canAttemptRange) {
                 initialResponse.close()
                 partFile.delete()
                 initialResponse = client.newCall(buildDownloadRequest(useRange = false)).execute()
             }
-            if (initialResponse.code == 403 && referer != null) {
+            if (initialResponse.code in setOf(400, 403, 404, 406) && referer != null) {
                 initialResponse.close()
                 initialResponse = client.newCall(
-                    buildDownloadRequest(useRange = canAttemptRange, includeReferer = false)
+                    buildDownloadRequest(useRange = false, includeReferer = false)
+                ).execute()
+            }
+            if (initialResponse.code == 403) {
+                initialResponse.close()
+                initialResponse = client.newCall(
+                    buildDownloadRequest(useRange = false, includeReferer = false, useMobileUa = true)
                 ).execute()
             }
 

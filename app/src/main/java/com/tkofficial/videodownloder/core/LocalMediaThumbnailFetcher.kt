@@ -22,7 +22,11 @@ import coil.key.Keyer
 import coil.request.Options
 import coil.size.Dimension
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -61,6 +65,7 @@ class FastMediaThumbFetcher(
     companion object {
         private const val MAX_NEGATIVE_CACHE = 2048
         private const val MAX_DISK_THUMB_FILES = 3500
+        private val diskWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val failedThumbCache: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
         private val writeCounter = AtomicInteger(0)
 
@@ -154,9 +159,7 @@ class FastMediaThumbFetcher(
             // 1. OS MediaStore pre-cached thumbnail (API 29+)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                 uri.scheme == "content" &&
-                uri.authority == "media" &&
-                !data.uriString.lowercase().endsWith(".png") &&
-                !data.filePath.lowercase().endsWith(".png")
+                uri.authority == "media"
             ) {
                 bitmap = try {
                     context.contentResolver.loadThumbnail(uri, Size(reqW, reqH), signal)
@@ -172,6 +175,9 @@ class FastMediaThumbFetcher(
             if (data.isAudio) {
                 if (bitmap == null && !data.fallbackArtUri.isNullOrBlank()) {
                     bitmap = decodeSampledImageUri(context, Uri.parse(data.fallbackArtUri), reqW, reqH)
+                }
+                if (bitmap == null) {
+                    bitmap = decodeEmbeddedAudioArt(context, uri, data.filePath, reqW, reqH)
                 }
             } else {
                 // 2. Local file fast path (ThumbnailUtils for videos, ImageDecoder/subsampled for images)
@@ -205,7 +211,7 @@ class FastMediaThumbFetcher(
 
             val finalBitmap = bitmap
             if (finalBitmap == null) {
-                if (!signal.isCanceled) {
+                if (!signal.isCanceled && !data.isAudio) {
                     markFailed(cacheKey)
                 }
                 throw IllegalStateException("Unable to decode thumbnail for ${data.uriString}")
@@ -214,21 +220,24 @@ class FastMediaThumbFetcher(
             val preserveAlpha = !data.isVideo && finalBitmap.hasAlpha()
             val targetDiskFile = if (preserveAlpha) pngFile else jpgFile
 
-            // Persist tiny thumbnail for zero-IPC scroll-back
+            // Persist tiny thumbnail asynchronously so scrolling never waits on disk compression
             if (!signal.isCanceled) {
-                runCatching {
-                    val tmp = File(diskDir, "${targetDiskFile.name}.tmp")
-                    FileOutputStream(tmp).use { fos ->
-                        if (preserveAlpha) {
-                            finalBitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
-                        } else {
-                            finalBitmap.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                diskWriteScope.launch {
+                    runCatching {
+                        if (finalBitmap.isRecycled) return@runCatching
+                        val tmp = File(diskDir, "${targetDiskFile.name}.tmp")
+                        FileOutputStream(tmp).use { fos ->
+                            if (preserveAlpha) {
+                                finalBitmap.compress(Bitmap.CompressFormat.PNG, 90, fos)
+                            } else {
+                                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                            }
                         }
-                    }
-                    if (!tmp.renameTo(targetDiskFile)) {
-                        tmp.delete()
-                    } else {
-                        pruneDiskCacheIfNeeded(diskDir)
+                        if (!tmp.renameTo(targetDiskFile)) {
+                            tmp.delete()
+                        } else {
+                            pruneDiskCacheIfNeeded(diskDir)
+                        }
                     }
                 }
             }
@@ -240,6 +249,35 @@ class FastMediaThumbFetcher(
             )
         } finally {
             handle?.dispose()
+        }
+    }
+
+    private fun decodeEmbeddedAudioArt(
+        context: Context,
+        uri: Uri,
+        filePath: String,
+        reqW: Int,
+        reqH: Int
+    ): Bitmap? {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            if (filePath.isNotBlank() && File(filePath).exists()) {
+                mmr.setDataSource(filePath)
+            } else {
+                mmr.setDataSource(context, uri)
+            }
+            val artBytes = mmr.embeddedPicture ?: return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, bounds)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, reqW, reqH)
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size, opts)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { mmr.release() }
         }
     }
 

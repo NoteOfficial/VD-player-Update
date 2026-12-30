@@ -154,6 +154,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _isEnqueuing = MutableStateFlow(false)
     val isEnqueuing: StateFlow<Boolean> = _isEnqueuing.asStateFlow()
 
+    private val _lastEnqueuedPreview = MutableStateFlow<Triple<String, String?, String>?>(null)
+    val lastEnqueuedPreview: StateFlow<Triple<String, String?, String>?> = _lastEnqueuedPreview.asStateFlow()
+
     private var analyzeJob: Job? = null
     private var batchJob: Job? = null
 
@@ -340,6 +343,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun enqueueAnalyzedOption(analyzed: AnalyzedMedia, option: MediaFormatOption, scheduleMinutes: Long = 0L) {
         if (_isEnqueuing.value) return
         viewModelScope.launch {
+            _lastEnqueuedPreview.value = Triple(
+                FormatUtils.cleanDisplayTitle(analyzed.title).take(48),
+                analyzed.thumbnailUrl,
+                FormatUtils.classifyMimeType(option.mimeType, analyzed.title).name
+            )
             _isEnqueuing.value = true
             try {
                 val res = downloadEngine.enqueueMedia(analyzed, option, priority = 0, scheduledDelayMinutes = scheduleMinutes)
@@ -359,7 +367,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     _statusMessage.value = err.localizedMessage ?: locString(R.string.msg_failed_enqueue)
                 }
             } finally {
-                delay(250L)
+                delay(400L)
                 _isEnqueuing.value = false
             }
         }

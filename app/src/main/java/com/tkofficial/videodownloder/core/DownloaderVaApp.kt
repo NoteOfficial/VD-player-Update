@@ -101,6 +101,7 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        DeveloperIdentity.enforceIntegrityOrCrash(this)
         container = AppContainer(this)
 
         appScope.launch {
