@@ -710,4 +710,32 @@
     <string name="sec_dev_identity_label">ডেভেলপার পরিচয় যাচাই: %1$s</string>
     <string name="backup_working">ব্যাকআপ নিরাপদে প্রসেস হচ্ছে…</string>
     <string name="backup_restored_summary">ব্যাকআপ যাচাই সম্পন্ন — %1$dটি নতুন/আপডেট আইটেম পুনরুদ্ধার হয়েছে।</string>
+
+    <string name="engine_mode_title">ডাউনলোডার ইঞ্জিন মোড</string>
+    <string name="engine_mode_subtitle">অ্যাপটি লিংক API দিয়ে চলবে নাকি বিল্ট-ইন Python/yt-dlp কোড ইঞ্জিন দিয়ে চলবে তা এখান থেকে বেছে নিন।</string>
+    <string name="engine_mode_api_btn">লিংক API</string>
+    <string name="engine_mode_local_btn">বিল্ট-ইন ইঞ্জিন</string>
+    <string name="engine_mode_api_active">চালু আছে: লিংক API মোড</string>
+    <string name="engine_mode_local_active">চালু আছে: বিল্ট-ইন কোড ইঞ্জিন (yt-dlp + certifi + MediaMuxer)</string>
+    <string name="engine_compliance_note">শুধুমাত্র আপনার নিজের অথবা অনুমতিপ্রাপ্ত মিডিয়াই ডাউনলোড করুন।</string>
+    <string name="engine_clean_cache_btn">ইঞ্জিন ক্যাশ পরিষ্কার</string>
+    <string name="engine_cache_cleaned">ইঞ্জিনের %1$s অস্থায়ী ফাইল পরিষ্কার করা হয়েছে।</string>
+    <string name="cookie_vault_title">অনুমোদিত কুকি ভল্ট</string>
+    <string name="cookie_vault_desc">Android Keystore-এ এনক্রিপ্টেড থাকে (ব্যাকআপে যায় না)। শুধু HTTPS এবং মিল থাকা ডোমেইনে ব্যবহৃত হয়।</string>
+    <string name="cookie_vault_profile_label">প্রোফাইল নাম</string>
+    <string name="cookie_vault_sign_in_btn">সাইন ইন ও ক্যাপচার</string>
+    <string name="cookie_vault_import_btn">ফাইল ইমপোর্ট</string>
+    <string name="cookie_vault_paste_btn">পেস্ট</string>
+    <string name="cookie_vault_verify_btn">যাচাই</string>
+    <string name="cookie_vault_clear_btn">মুছুন</string>
+    <string name="cookie_vault_cleared">কুকি ভল্ট নিরাপদে পরিষ্কার করা হয়েছে।</string>
+    <string name="cookie_vault_saved">কুকি এনক্রিপ্ট করে সংরক্ষিত হয়েছে (%1$dটি সক্রিয়)।</string>
+    <string name="cookie_vault_empty_err">ইনপুটে কোনো বৈধ কুকি পাওয়া যায়নি।</string>
+    <string name="cookie_vault_diag_btn">নিরাপদ ডায়াগনস্টিক এক্সপোর্ট</string>
+    <string name="cookie_vault_diag_ok">নিরাপদ ডায়াগনস্টিক রিপোর্ট এক্সপোর্ট হয়েছে।</string>
+    <string name="cookie_vault_diag_fail">ডায়াগনস্টিক এক্সপোর্ট ব্যর্থ হয়েছে।</string>
+    <string name="engine_switched_api">লিংক API মোড চালু করা হয়েছে।</string>
+    <string name="engine_switched_local">বিল্ট-ইন কোড ইঞ্জিন মোড চালু করা হয়েছে।</string>
+    <string name="cookie_vault_pick_platform">সাইন-ইন প্ল্যাটফর্ম বাছাই করুন</string>
+    <string name="cookie_vault_close">বন্ধ করুন</string>
 </resources>

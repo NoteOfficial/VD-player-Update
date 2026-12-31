@@ -16,8 +16,13 @@ import com.tkofficial.videodownloder.data.AppSettings
 import com.tkofficial.videodownloder.database.AppNotificationEntity
 import com.tkofficial.videodownloder.database.BackupRecordEntity
 import com.tkofficial.videodownloder.database.VaultMetadataEntity
+import com.tkofficial.videodownloder.engine.CookieHealthReport
+import com.tkofficial.videodownloder.engine.CookieVault
+import com.tkofficial.videodownloder.engine.LogSanitizer
+import com.tkofficial.videodownloder.engine.StoragePreflight
 import com.tkofficial.videodownloder.models.ApiPlatformSlot
 import com.tkofficial.videodownloder.models.AppLanguage
+import com.tkofficial.videodownloder.models.DownloaderEngineMode
 import com.tkofficial.videodownloder.models.FileEntry
 import com.tkofficial.videodownloder.models.IntegrityReport
 import com.tkofficial.videodownloder.models.MediaCategory
@@ -53,6 +58,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     private val fileRepo = container.fileManagerRepository
     private val backupRepo = container.backupRepository
     private val apiConfigManager = container.apiConfigManager
+    private val cookieVault = container.cookieVault
     private val systemDao = container.database.systemDao()
 
     private val _isSettingsLoaded = MutableStateFlow(false)
@@ -130,6 +136,21 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
 
     private val _backupInProgress = MutableStateFlow(false)
     val backupInProgress: StateFlow<Boolean> = _backupInProgress.asStateFlow()
+
+    private val _cookieHealth = MutableStateFlow(
+        CookieHealthReport(0, 0, 0, false, false, false, false, "No active cookies stored")
+    )
+    val cookieHealth: StateFlow<CookieHealthReport> = _cookieHealth.asStateFlow()
+
+    private val _vaultProfileLabel = MutableStateFlow(CookieVault.DEFAULT_PROFILE_LABEL)
+    val vaultProfileLabel: StateFlow<String> = _vaultProfileLabel.asStateFlow()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            _vaultProfileLabel.value = cookieVault.profileLabel
+            _cookieHealth.value = cookieVault.getHealthReport()
+        }
+    }
 
     private suspend fun locString(@StringRes resId: Int, vararg args: Any): String {
         val lang = prefsRepo.settingsFlow.first().language
@@ -530,6 +551,111 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
             apiConfigManager.exportConfigToUri(uri, settings.value)
                 .onSuccess { _statusMessage.value = locString(R.string.api_exported_ok) }
                 .onFailure { _statusMessage.value = it.localizedMessage ?: locString(R.string.api_export_failed) }
+        }
+    }
+
+    // Dual Downloader Engine Mode & Authorized Cookie Vault
+    fun setDownloaderEngineMode(mode: DownloaderEngineMode) {
+        viewModelScope.launch {
+            prefsRepo.updateSettings { it.copy(downloaderEngineMode = mode) }
+            _statusMessage.value = if (mode == DownloaderEngineMode.LOCAL_ENGINE) {
+                locString(R.string.engine_switched_local)
+            } else {
+                locString(R.string.engine_switched_api)
+            }
+        }
+    }
+
+    fun updateVaultProfileLabel(label: String) {
+        val clean = label.trim().ifBlank { CookieVault.DEFAULT_PROFILE_LABEL }.take(40)
+        viewModelScope.launch(Dispatchers.IO) {
+            cookieVault.profileLabel = clean
+            _vaultProfileLabel.value = clean
+        }
+    }
+
+    fun refreshCookieHealth() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _cookieHealth.value = cookieVault.getHealthReport()
+        }
+    }
+
+    fun importCookiesRaw(raw: String, defaultDomain: String = "") {
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                cookieVault.mergeFromRaw(raw, defaultDomain)
+            }
+            _cookieHealth.value = report
+            _statusMessage.value = if (report.activeCount > 0) {
+                locString(R.string.cookie_vault_saved, report.activeCount)
+            } else {
+                locString(R.string.cookie_vault_empty_err)
+            }
+        }
+    }
+
+    fun importCookiesFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val raw = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                }.getOrDefault("")
+            }
+            if (raw.isBlank()) {
+                _statusMessage.value = locString(R.string.cookie_vault_empty_err)
+            } else {
+                importCookiesRaw(raw, "")
+            }
+        }
+    }
+
+    fun clearCookieVault() {
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                cookieVault.clear()
+                cookieVault.getHealthReport()
+            }
+            _cookieHealth.value = report
+            _statusMessage.value = locString(R.string.cookie_vault_cleared)
+        }
+    }
+
+    fun cleanEngineStagingCache() {
+        viewModelScope.launch {
+            val freed = withContext(Dispatchers.IO) { StoragePreflight.cleanStagingCache(app) }
+            _statusMessage.value = locString(R.string.engine_cache_cleaned, FormatUtils.formatBytes(freed))
+        }
+    }
+
+    fun exportSanitizedDiagnostics(destUri: Uri) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val s = settings.value
+                    val health = cookieVault.getHealthReport()
+                    val pyReady = container.hybridExtractionEngine.isPythonRuntimeAvailable()
+                    val report = buildString {
+                        appendLine("VD Player Sanitized Diagnostics")
+                        appendLine("engineMode=${s.downloaderEngineMode.name}")
+                        appendLine("localEngineReady=$pyReady")
+                        appendLine("cookieVaultProfile=${cookieVault.profileLabel}")
+                        appendLine("cookieHealth=${health.maskedSummary}")
+                        appendLine("maxConcurrent=${s.maxConcurrentDownloads}")
+                        appendLine("wifiOnly=${s.wifiOnlyDownloads}")
+                        appendLine("thermalThrottled=${container.deviceGuardMonitor.isThermalThrottled()}")
+                        appendLine("allowHttp=${s.allowCleartextHttp}")
+                    }
+                    app.contentResolver.openOutputStream(destUri)?.bufferedWriter(Charsets.UTF_8)?.use {
+                        it.write(LogSanitizer.sanitize(report))
+                    }
+                    true
+                }.getOrDefault(false)
+            }
+            _statusMessage.value = if (ok) {
+                locString(R.string.cookie_vault_diag_ok)
+            } else {
+                locString(R.string.cookie_vault_diag_fail)
+            }
         }
     }
 

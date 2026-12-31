@@ -31,6 +31,28 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Set up Python 3.11 (Chaquopy build & unit tests)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache Gradle & Chaquopy artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            app/build/python
+          key: ${{ runner.os }}-gradle-chaquopy-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml', 'app/src/main/python/**/*.py') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-chaquopy-
+
+      - name: Run Python engine unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s app/src/test/python -v
+
       - name: Set up Android SDK 36.1 & accept licenses
         shell: bash
         run: |

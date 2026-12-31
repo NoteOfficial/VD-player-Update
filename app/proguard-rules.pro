@@ -63,3 +63,7 @@
 -dontwarn retrofit2.**
 -keep class coil.** { *; }
 
+# Keep Chaquopy Python bridge classes
+-keep class com.chaquo.python.** { *; }
+-dontwarn com.chaquo.python.**
+

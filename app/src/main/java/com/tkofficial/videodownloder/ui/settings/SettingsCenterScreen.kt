@@ -110,6 +110,8 @@ import com.example.R
 import com.tkofficial.videodownloder.core.DeveloperIdentity
 import com.tkofficial.videodownloder.core.LocaleHelper
 import com.tkofficial.videodownloder.core.openAppDetailsSettings
+import com.tkofficial.videodownloder.engine.CookieCaptureWebViewDialog
+import com.tkofficial.videodownloder.engine.PasteCookiesDialog
 import com.tkofficial.videodownloder.models.ApiPlatformSlot
 import com.tkofficial.videodownloder.models.AppLanguage
 import com.tkofficial.videodownloder.models.AspectRatioMode
@@ -175,6 +177,16 @@ fun SettingsCenterScreen(
     val apiExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) viewModel.exportApiConfig(uri)
     }
+    val cookieImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importCookiesFromUri(uri)
+    }
+    val diagExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) viewModel.exportSanitizedDiagnostics(uri)
+    }
+    val cookieHealth by viewModel.cookieHealth.collectAsStateWithLifecycle()
+    val vaultProfileLabel by viewModel.vaultProfileLabel.collectAsStateWithLifecycle()
+    var showPasteCookiesDialog by remember { mutableStateOf(false) }
+    var cookieCaptureTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     var hasNotifPerm by remember { mutableStateOf(LocaleHelper.hasNotificationPermission(context)) }
     var hasVideoPerm by remember { mutableStateOf(LocaleHelper.hasVideoPermission(context)) }
@@ -605,6 +617,26 @@ fun SettingsCenterScreen(
                             val overallConnected = connectedCount > 0
                             val overallColor = if (overallConnected) tokens.success else tokens.danger
 
+                            // Dual Downloader Engine Switcher (Link API vs Built-in Chaquopy/yt-dlp Code Engine)
+                            DownloaderEngineModeCard(
+                                currentMode = settings.downloaderEngineMode,
+                                onSelectMode = viewModel::setDownloaderEngineMode,
+                                onCleanCache = viewModel::cleanEngineStagingCache
+                            )
+
+                            // Compact Authorized Cookie Vault inside API Management
+                            CookieVaultCard(
+                                profileLabel = vaultProfileLabel,
+                                health = cookieHealth,
+                                onSaveLabel = viewModel::updateVaultProfileLabel,
+                                onSignInCapture = { url, domain -> cookieCaptureTarget = url to domain },
+                                onImportFile = { cookieImportLauncher.launch(arrayOf("text/plain", "application/json", "*/*")) },
+                                onPasteCookies = { showPasteCookiesDialog = true },
+                                onVerify = viewModel::refreshCookieHealth,
+                                onClear = viewModel::clearCookieVault,
+                                onExportDiagnostics = { diagExportLauncher.launch("vd_diagnostics_safe.txt") }
+                            )
+
                             // Header Summary Card — only green/red indicator, never raw keys/URLs
                             VaCard(highlighted = true) {
                                 Row(
@@ -928,6 +960,30 @@ fun SettingsCenterScreen(
             }
         }
         }
+    }
+
+    if (showPasteCookiesDialog) {
+        PasteCookiesDialog(
+            onDismiss = { showPasteCookiesDialog = false },
+            onSave = { rawCookies, defaultDomain ->
+                showPasteCookiesDialog = false
+                viewModel.importCookiesRaw(rawCookies, defaultDomain)
+            }
+        )
+    }
+
+    cookieCaptureTarget?.let { (url, domain) ->
+        CookieCaptureWebViewDialog(
+            initialUrl = url,
+            targetDomain = domain,
+            onDismiss = { cookieCaptureTarget = null },
+            onCaptured = { formatted ->
+                cookieCaptureTarget = null
+                if (formatted.isNotBlank()) {
+                    viewModel.importCookiesRaw(formatted, domain)
+                }
+            }
+        )
     }
 }
 

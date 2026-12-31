@@ -12,7 +12,10 @@ import com.tkofficial.videodownloder.core.LocaleHelper
 import com.tkofficial.videodownloder.data.AppSettings
 import com.tkofficial.videodownloder.database.DownloadEntity
 import com.tkofficial.videodownloder.database.DownloadHistoryEntity
+import com.tkofficial.videodownloder.engine.HybridExtractionEngine
+import com.tkofficial.videodownloder.engine.LogSanitizer
 import com.tkofficial.videodownloder.models.AnalyzedMedia
+import com.tkofficial.videodownloder.models.DownloaderEngineMode
 import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.models.MediaFormatOption
 import com.tkofficial.videodownloder.models.UiState
@@ -306,20 +309,24 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val result = try {
-                linkAnalyzer.analyze(
-                    rawUrl = target,
-                    allowHttp = s.allowCleartextHttp,
-                    timeoutSeconds = s.requestTimeoutSeconds,
-                    customEndpoint = endpoint,
-                    decryptedApiKey = apiKey,
-                    secondaryEndpoint = s.secondaryExtractorEndpoint,
-                    backupEndpoint = s.backupExtractorEndpoint,
-                    apiVersion = s.apiVersion,
-                    connectTimeoutSeconds = s.connectTimeoutSeconds,
-                    retryLimit = s.retryLimit,
-                    apiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured()),
-                    endpointCandidates = candidates
-                )
+                if (s.downloaderEngineMode == DownloaderEngineMode.LOCAL_ENGINE) {
+                    container.hybridExtractionEngine.analyze(target)
+                } else {
+                    linkAnalyzer.analyze(
+                        rawUrl = target,
+                        allowHttp = s.allowCleartextHttp,
+                        timeoutSeconds = s.requestTimeoutSeconds,
+                        customEndpoint = endpoint,
+                        decryptedApiKey = apiKey,
+                        secondaryEndpoint = s.secondaryExtractorEndpoint,
+                        backupEndpoint = s.backupExtractorEndpoint,
+                        apiVersion = s.apiVersion,
+                        connectTimeoutSeconds = s.connectTimeoutSeconds,
+                        retryLimit = s.retryLimit,
+                        apiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured()),
+                        endpointCandidates = candidates
+                    )
+                }
             } finally {
                 tickerJob.cancel()
             }
@@ -334,7 +341,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 onFailure = {
                     _analysisProgress.value = 0f
                     _analysisStatusText.value = null
-                    _analysisState.value = UiState.Error(ApiConfigManager.maskSecretsInText(it.localizedMessage ?: failMsg))
+                    val sanitized = LogSanitizer.sanitize(
+                        ApiConfigManager.maskSecretsInText(it.localizedMessage ?: failMsg)
+                    )
+                    _analysisState.value = UiState.Error(sanitized)
                 }
             )
         }
@@ -399,7 +409,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 val s = prefsRepo.settingsFlow.first()
                 val existingUrls = if (s.duplicateCheckEnabled) {
                     downloadDao.getExistingActiveOrCompleted()
-                        .flatMap { listOf(FormatUtils.normalizeComparableUrl(it.url), FormatUtils.normalizeComparableUrl(it.resolvedUrl)) }
+                        .flatMap { item ->
+                            val resolvedNorm = if (item.resolvedUrl.startsWith(HybridExtractionEngine.LOCAL_URI_PREFIX)) {
+                                ""
+                            } else {
+                                FormatUtils.normalizeComparableUrl(item.resolvedUrl)
+                            }
+                            listOf(FormatUtils.normalizeComparableUrl(item.url), resolvedNorm)
+                        }
                         .filter { it.isNotBlank() }
                         .toMutableSet()
                 } else {
@@ -410,7 +427,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     _analysisStatusText.value = locString(R.string.analysis_batch_progress, index + 1, lines.size)
                     _analysisProgress.value = ((index.toFloat() + 0.15f) / lines.size.toFloat()).coerceIn(0.05f, 0.96f)
 
-                    if (!FormatUtils.isValidDownloadUrl(line, s.allowCleartextHttp)) {
+                    val allowLineHttp = if (s.downloaderEngineMode == DownloaderEngineMode.LOCAL_ENGINE) false else s.allowCleartextHttp
+                    if (!FormatUtils.isValidDownloadUrl(line, allowLineHttp)) {
                         failedCount++
                         _analysisProgress.value = ((index + 1).toFloat() / lines.size.toFloat()).coerceIn(0f, 1f)
                         continue
@@ -423,26 +441,30 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         continue
                     }
 
-                    val candidates = buildEndpointCandidates(s, line)
-                    val apiKey = candidates.firstOrNull()?.second ?: resolveEffectiveApiKey(s)
-                    val endpoint = candidates.firstOrNull()?.first ?: s.customExtractorEndpoint.ifBlank {
-                        if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
+                    val analyzed = if (s.downloaderEngineMode == DownloaderEngineMode.LOCAL_ENGINE) {
+                        container.hybridExtractionEngine.analyze(line).getOrNull()
+                    } else {
+                        val candidates = buildEndpointCandidates(s, line)
+                        val apiKey = candidates.firstOrNull()?.second ?: resolveEffectiveApiKey(s)
+                        val endpoint = candidates.firstOrNull()?.first ?: s.customExtractorEndpoint.ifBlank {
+                            if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
+                        }
+                        val effectiveApiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured())
+                        linkAnalyzer.analyze(
+                            rawUrl = line,
+                            allowHttp = s.allowCleartextHttp,
+                            timeoutSeconds = s.requestTimeoutSeconds,
+                            customEndpoint = endpoint,
+                            decryptedApiKey = apiKey,
+                            secondaryEndpoint = s.secondaryExtractorEndpoint,
+                            backupEndpoint = s.backupExtractorEndpoint,
+                            apiVersion = s.apiVersion,
+                            connectTimeoutSeconds = s.connectTimeoutSeconds,
+                            retryLimit = s.retryLimit,
+                            apiEnabled = effectiveApiEnabled,
+                            endpointCandidates = candidates
+                        ).getOrNull()
                     }
-                    val effectiveApiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured())
-                    val analyzed = linkAnalyzer.analyze(
-                        rawUrl = line,
-                        allowHttp = s.allowCleartextHttp,
-                        timeoutSeconds = s.requestTimeoutSeconds,
-                        customEndpoint = endpoint,
-                        decryptedApiKey = apiKey,
-                        secondaryEndpoint = s.secondaryExtractorEndpoint,
-                        backupEndpoint = s.backupExtractorEndpoint,
-                        apiVersion = s.apiVersion,
-                        connectTimeoutSeconds = s.connectTimeoutSeconds,
-                        retryLimit = s.retryLimit,
-                        apiEnabled = effectiveApiEnabled,
-                        endpointCandidates = candidates
-                    ).getOrNull()
 
                     if (analyzed != null && analyzed.options.isNotEmpty()) {
                         val firstOpt = analyzed.options.first()
@@ -450,7 +472,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         if (res.isSuccess) {
                             queuedCount++
                             if (normLine.isNotBlank()) existingUrls.add(normLine)
-                            val normRes = FormatUtils.normalizeComparableUrl(firstOpt.downloadUrl)
+                            val normRes = if (firstOpt.downloadUrl.startsWith(HybridExtractionEngine.LOCAL_URI_PREFIX)) {
+                                ""
+                            } else {
+                                FormatUtils.normalizeComparableUrl(firstOpt.downloadUrl)
+                            }
                             if (normRes.isNotBlank()) existingUrls.add(normRes)
                         } else {
                             failedCount++

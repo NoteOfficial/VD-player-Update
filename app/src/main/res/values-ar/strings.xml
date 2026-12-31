@@ -710,4 +710,32 @@
     <string name="sec_dev_identity_label">سلامة هوية المطور: %1$s</string>
     <string name="backup_working">جارٍ معالجة النسخة الاحتياطية بأمان…</string>
     <string name="backup_restored_summary">تم التحقق من النسخة — تمت استعادة %1$d عناصر جديدة/محدّثة.</string>
+
+    <string name="engine_mode_title">وضع محرك التنزيل</string>
+    <string name="engine_mode_subtitle">اختر ما إذا كان VD Player يعمل عبر API الرابط أو المحرك المدمج Python/yt-dlp.</string>
+    <string name="engine_mode_api_btn">رابط API</string>
+    <string name="engine_mode_local_btn">المحرك المدمج</string>
+    <string name="engine_mode_api_active">الوضع النشط: رابط API</string>
+    <string name="engine_mode_local_active">الوضع النشط: المحرك المدمج (yt-dlp + certifi + MediaMuxer)</string>
+    <string name="engine_compliance_note">قم بتنزيل الوسائط التي تملكها أو لديك إذن بتنزيلها فقط.</string>
+    <string name="engine_clean_cache_btn">تنظيف ذاكرة المحرك</string>
+    <string name="engine_cache_cleaned">تم تنظيف %1$s من ملفات المحرك المؤقتة.</string>
+    <string name="cookie_vault_title">خزنة ملفات تعريف الارتباط</string>
+    <string name="cookie_vault_desc">مشفّرة داخل Android Keystore ولا تُنسخ احتياطيًا. تُستخدم فقط عبر HTTPS للنطاقات المطابقة.</string>
+    <string name="cookie_vault_profile_label">اسم الملف الشخصي</string>
+    <string name="cookie_vault_sign_in_btn">تسجيل الدخول</string>
+    <string name="cookie_vault_import_btn">استيراد ملف</string>
+    <string name="cookie_vault_paste_btn">لصق</string>
+    <string name="cookie_vault_verify_btn">تحقق</string>
+    <string name="cookie_vault_clear_btn">مسح</string>
+    <string name="cookie_vault_cleared">تم مسح خزنة ملفات تعريف الارتباط بأمان.</string>
+    <string name="cookie_vault_saved">تم تشفير وحفظ ملفات تعريف الارتباط (%1$d نشط).</string>
+    <string name="cookie_vault_empty_err">لم يتم العثور على ملفات تعريف ارتباط صالحة.</string>
+    <string name="cookie_vault_diag_btn">تصدير التشخيص الآمن</string>
+    <string name="cookie_vault_diag_ok">تم تصدير تقرير التشخيص الآمن.</string>
+    <string name="cookie_vault_diag_fail">فشل تصدير تقرير التشخيص.</string>
+    <string name="engine_switched_api">تم التبديل إلى وضع رابط API.</string>
+    <string name="engine_switched_local">تم التبديل إلى وضع المحرك المدمج.</string>
+    <string name="cookie_vault_pick_platform">اختر منصة تسجيل الدخول</string>
+    <string name="cookie_vault_close">إغلاق</string>
 </resources>

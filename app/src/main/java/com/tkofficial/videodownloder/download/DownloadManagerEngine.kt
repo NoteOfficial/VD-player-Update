@@ -25,6 +25,11 @@ import com.tkofficial.videodownloder.database.DownloadHistoryEntity
 import com.tkofficial.videodownloder.database.DownloadedMediaEntity
 import com.tkofficial.videodownloder.database.GalleryDao
 import com.tkofficial.videodownloder.database.SystemDao
+import com.tkofficial.videodownloder.engine.DeviceGuardMonitor
+import com.tkofficial.videodownloder.engine.HybridExtractionEngine
+import com.tkofficial.videodownloder.engine.LocalEngineFormatSpec
+import com.tkofficial.videodownloder.engine.LogSanitizer
+import com.tkofficial.videodownloder.engine.StoragePreflight
 import com.tkofficial.videodownloder.models.AnalyzedMedia
 import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.models.MediaFormatOption
@@ -68,11 +73,14 @@ class DownloadManagerEngine(
     private val galleryDao: GalleryDao,
     private val systemDao: SystemDao,
     private val prefsRepo: PreferencesRepository,
-    private val notificationHelper: NotificationHelper
+    private val notificationHelper: NotificationHelper,
+    private val hybridExtractionEngine: HybridExtractionEngine? = null,
+    private val deviceGuardMonitor: DeviceGuardMonitor? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pumpMutex = Mutex()
     private val activeJobs = ConcurrentHashMap<Long, Job>()
+    private val cancelFlags = ConcurrentHashMap<Long, File>()
 
     private val _activeCount = MutableStateFlow(0)
     val activeCount: StateFlow<Int> = _activeCount.asStateFlow()
@@ -132,13 +140,16 @@ class DownloadManagerEngine(
         val settings = prefsRepo.settingsFlow.first()
         latestSettings = settings
         if (settings.duplicateCheckEnabled) {
+            val isLocalSpec = option.downloadUrl.startsWith(HybridExtractionEngine.LOCAL_URI_PREFIX)
             val normSource = FormatUtils.normalizeComparableUrl(analyzed.sourceUrl)
-            val normResolved = FormatUtils.normalizeComparableUrl(option.downloadUrl)
+            val normResolved = if (isLocalSpec) "" else FormatUtils.normalizeComparableUrl(option.downloadUrl)
             val existing = downloadDao.getExistingActiveOrCompleted().firstOrNull { item ->
                 val sameResolved = item.resolvedUrl == option.downloadUrl ||
-                    (normResolved.isNotBlank() && FormatUtils.normalizeComparableUrl(item.resolvedUrl) == normResolved)
+                    (normResolved.isNotBlank() &&
+                        !item.resolvedUrl.startsWith(HybridExtractionEngine.LOCAL_URI_PREFIX) &&
+                        FormatUtils.normalizeComparableUrl(item.resolvedUrl) == normResolved)
                 val sameSourceAndMime = (item.url == analyzed.sourceUrl ||
-                    item.url == option.downloadUrl ||
+                    (!isLocalSpec && item.url == option.downloadUrl) ||
                     (normSource.isNotBlank() && FormatUtils.normalizeComparableUrl(item.url) == normSource)) &&
                     item.mimeType.equals(option.mimeType, ignoreCase = true)
                 sameResolved || sameSourceAndMime
@@ -256,6 +267,7 @@ class DownloadManagerEngine(
     }
 
     fun pauseDownload(id: Long): Job = scope.launch {
+        triggerCancelFlag(id)
         activeJobs[id]?.cancel(CancellationException("Paused by user"))
         activeJobs.remove(id)
         downloadDao.updateStatus(id, "PAUSED")
@@ -274,6 +286,7 @@ class DownloadManagerEngine(
     }
 
     fun cancelDownload(id: Long): Job = scope.launch {
+        triggerCancelFlag(id)
         activeJobs[id]?.cancel(CancellationException("Cancelled by user"))
         activeJobs.remove(id)
         val item = downloadDao.getById(id)
@@ -330,6 +343,7 @@ class DownloadManagerEngine(
 
     fun deleteDownload(id: Long, deleteLocalFile: Boolean) {
         scope.launch {
+            triggerCancelFlag(id)
             activeJobs[id]?.cancel(CancellationException("Deleted"))
             activeJobs.remove(id)
             val item = downloadDao.getById(id)
@@ -357,7 +371,8 @@ class DownloadManagerEngine(
         scope.launch {
             pumpMutex.withLock {
                 val settings = latestSettings
-                val maxConcurrent = settings.maxConcurrentDownloads.coerceIn(1, 5)
+                val maxConcurrent = deviceGuardMonitor?.effectiveConcurrency(settings.maxConcurrentDownloads)
+                    ?: settings.maxConcurrentDownloads.coerceIn(1, 5)
                 val queued = downloadDao.getQueuedOnce()
                     .filter { it.scheduledAt == null || it.scheduledAt <= System.currentTimeMillis() }
 
@@ -392,6 +407,12 @@ class DownloadManagerEngine(
 
             if (!canDownloadOnCurrentNetwork(settings.wifiOnlyDownloads)) {
                 downloadDao.updateStatus(downloadId, "PAUSED", "Waiting for Wi-Fi connection")
+                return
+            }
+
+            val localSpec = HybridExtractionEngine.decodeLocalFormatSpec(entity.resolvedUrl)
+            if (localSpec != null) {
+                executeLocalEngineDownload(entity, localSpec, settings)
                 return
             }
 
@@ -681,9 +702,163 @@ class DownloadManagerEngine(
                 failDownload(current, reason)
             }
         } finally {
+            cancelFlags.remove(downloadId)?.let { runCatching { it.delete() } }
             activeJobs.remove(downloadId)
             updateActiveCountAndService()
             pumpQueue()
+        }
+    }
+
+    private fun triggerCancelFlag(id: Long) {
+        val flag = cancelFlags[id] ?: return
+        runCatching {
+            flag.parentFile?.mkdirs()
+            flag.writeText("cancel")
+        }
+    }
+
+    private suspend fun executeLocalEngineDownload(
+        entity: DownloadEntity,
+        spec: LocalEngineFormatSpec,
+        settings: AppSettings
+    ) {
+        val engine = hybridExtractionEngine
+        if (engine == null) {
+            failDownload(entity, "Built-in code engine is unavailable in this build.")
+            return
+        }
+        if (!FormatUtils.isValidDownloadUrl(spec.sourceUrl, allowHttp = false)) {
+            failDownload(entity, "Only valid https:// URLs are allowed in Built-in Code Engine.")
+            return
+        }
+        val finalFile = File(entity.localPath)
+        val targetDir = finalFile.parentFile ?: context.filesDir
+        targetDir.mkdirs()
+        checkLowStorageWarning(targetDir, settings.notifyStorageWarnings)
+        if (!StoragePreflight.hasEnoughSpace(targetDir, entity.totalBytes)) {
+            failDownload(entity, "Insufficient device storage (1.5x safety headroom required).")
+            return
+        }
+
+        val cancelFlag = File(StoragePreflight.getStagingDir(context), "cancel_${entity.id}.flag").apply {
+            if (exists()) delete()
+        }
+        cancelFlags[entity.id] = cancelFlag
+
+        downloadDao.updateStatus(entity.id, "DOWNLOADING", null)
+
+        var lastUiUpdateMs = 0L
+        var lastNotifUpdateMs = 0L
+        var maxDownloaded = 0L
+        var maxTotal = entity.totalBytes.coerceAtLeast(0L)
+        val maxRateBytes = if (settings.speedLimitKbps > 0) settings.speedLimitKbps * 1024L else 0L
+
+        val outcome = engine.downloadLocalEngine(
+            spec = spec,
+            finalTargetFile = finalFile,
+            maxRateBytesPerSec = maxRateBytes,
+            cancelFlagFile = cancelFlag,
+            onProgress = { progress ->
+                if (progress.downloadedBytes > maxDownloaded) maxDownloaded = progress.downloadedBytes
+                if (progress.totalBytes > maxTotal) maxTotal = progress.totalBytes
+                val now = System.currentTimeMillis()
+                val shouldUpdate = progress.stage == "MERGING" || (now - lastUiUpdateMs >= 800L)
+                if (shouldUpdate) {
+                    lastUiUpdateMs = now
+                    val dlSnap = maxDownloaded
+                    val totSnap = if (maxTotal > 0L) maxTotal else -1L
+                    scope.launch {
+                        runCatching {
+                            downloadDao.updateProgress(
+                                id = entity.id,
+                                downloaded = dlSnap,
+                                total = totSnap,
+                                speed = progress.speedBytesPerSec,
+                                eta = progress.etaSeconds,
+                                supportsRange = false
+                            )
+                            if (latestSettings.notifyActiveDownloads && (now - lastNotifUpdateMs >= 1800L)) {
+                                lastNotifUpdateMs = now
+                                notificationHelper.notifyDownloadProgress(
+                                    entity.copy(
+                                        status = "DOWNLOADING",
+                                        downloadedBytes = dlSnap,
+                                        totalBytes = totSnap,
+                                        speedBytesPerSec = progress.speedBytesPerSec,
+                                        etaSeconds = progress.etaSeconds,
+                                        supportsRange = false
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        )
+
+        val currentEntity = downloadDao.getById(entity.id)
+        if (currentEntity == null || currentEntity.status in setOf("PAUSED", "CANCELLED")) {
+            runCatching { if (finalFile.exists() && currentEntity?.status == "CANCELLED") finalFile.delete() }
+            return
+        }
+
+        if (!outcome.ok || !finalFile.exists() || finalFile.length() == 0L) {
+            val codePrefix = outcome.errorCode?.takeIf { it.isNotBlank() }?.let { "[$it] " }.orEmpty()
+            val msg = LogSanitizer.sanitize(codePrefix + (outcome.errorMessage ?: "Built-in engine download failed."))
+            failDownload(entity, msg)
+            return
+        }
+
+        val sha256 = if (latestSettings.verifySha256AfterDownload) {
+            FormatUtils.computeFileHash(finalFile, "SHA-256")
+        } else null
+        val finalSize = finalFile.length()
+        val updatedEntity = entity.copy(
+            status = "COMPLETED",
+            downloadedBytes = finalSize,
+            totalBytes = finalSize,
+            speedBytesPerSec = 0L,
+            etaSeconds = 0L,
+            supportsRange = false,
+            sha256Hash = sha256,
+            errorMessage = null,
+            updatedAt = System.currentTimeMillis()
+        )
+        downloadDao.update(updatedEntity)
+        downloadDao.removeFromQueue(entity.id)
+        runCatching {
+            downloadDao.insertHistory(
+                DownloadHistoryEntity(
+                    downloadId = entity.id,
+                    url = updatedEntity.url,
+                    title = updatedEntity.title,
+                    fileName = updatedEntity.fileName,
+                    fileSize = finalSize,
+                    mimeType = updatedEntity.mimeType,
+                    platform = updatedEntity.platform,
+                    status = "COMPLETED"
+                )
+            )
+        }
+        val exportedEntity = runCatching {
+            registerCompletedMedia(updatedEntity, finalFile)
+        }.getOrDefault(updatedEntity)
+        runCatching {
+            if (latestSettings.notifyCompletedDownloads) {
+                notificationHelper.notifyDownloadCompleted(exportedEntity)
+            } else {
+                notificationHelper.cancelProgressNotification(entity.id)
+            }
+        }
+        runCatching {
+            systemDao.insertNotification(
+                AppNotificationEntity(
+                    category = "DOWNLOAD",
+                    title = "Download Completed",
+                    message = "${exportedEntity.fileName} (${FormatUtils.formatBytes(finalSize)})",
+                    actionTarget = "home"
+                )
+            )
         }
     }
 

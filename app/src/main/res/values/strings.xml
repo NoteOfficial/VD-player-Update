@@ -733,4 +733,33 @@
     <string name="sec_dev_identity_label">Developer Identity Integrity: %1$s</string>
     <string name="backup_working">Processing backup securely…</string>
     <string name="backup_restored_summary">Backup verified — %1$d new/updated items restored.</string>
+
+    <!-- Dual Downloader Engine & Authorized Cookie Vault -->
+    <string name="engine_mode_title">Downloader Engine Mode</string>
+    <string name="engine_mode_subtitle">Choose whether VD Player runs on your Link API or the built-in on-device Python/yt-dlp code engine.</string>
+    <string name="engine_mode_api_btn">Link API</string>
+    <string name="engine_mode_local_btn">Built-in Engine</string>
+    <string name="engine_mode_api_active">Active: External Link API mode</string>
+    <string name="engine_mode_local_active">Active: Built-in Code Engine (yt-dlp + certifi + MediaMuxer)</string>
+    <string name="engine_compliance_note">Only download media you own or have permission to download.</string>
+    <string name="engine_clean_cache_btn">Clean Engine Cache</string>
+    <string name="engine_cache_cleaned">Cleaned %1$s of temporary engine files.</string>
+    <string name="cookie_vault_title">Authorized Cookie Vault</string>
+    <string name="cookie_vault_desc">Encrypted in Android Keystore (never backed up). Used only over HTTPS for matching domains.</string>
+    <string name="cookie_vault_profile_label">Profile Label</string>
+    <string name="cookie_vault_sign_in_btn">Sign In &amp; Capture</string>
+    <string name="cookie_vault_import_btn">Import File</string>
+    <string name="cookie_vault_paste_btn">Paste</string>
+    <string name="cookie_vault_verify_btn">Verify</string>
+    <string name="cookie_vault_clear_btn">Clear</string>
+    <string name="cookie_vault_cleared">Cookie vault cleared securely.</string>
+    <string name="cookie_vault_saved">Cookies encrypted and saved (%1$d active).</string>
+    <string name="cookie_vault_empty_err">No valid cookies found in input.</string>
+    <string name="cookie_vault_diag_btn">Export Safe Diagnostics</string>
+    <string name="cookie_vault_diag_ok">Sanitized diagnostics exported.</string>
+    <string name="cookie_vault_diag_fail">Failed to export diagnostics.</string>
+    <string name="engine_switched_api">Switched to Link API mode.</string>
+    <string name="engine_switched_local">Switched to Built-in Code Engine mode.</string>
+    <string name="cookie_vault_pick_platform">Choose Sign-In Platform</string>
+    <string name="cookie_vault_close">Close</string>
 </resources>

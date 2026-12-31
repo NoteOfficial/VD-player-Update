@@ -241,6 +241,12 @@ enum class PlatformApiCheckStatus {
 }
 
 @Serializable
+enum class DownloaderEngineMode {
+    API_LINK,
+    LOCAL_ENGINE
+}
+
+@Serializable
 data class PlatformApiEntry(
     val slot: String = ApiPlatformSlot.ALL_IN_ONE.name,
     val enabled: Boolean = false,

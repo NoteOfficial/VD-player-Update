@@ -710,4 +710,32 @@
     <string name="sec_dev_identity_label">डेवलपर पहचान अखंडता: %1$s</string>
     <string name="backup_working">बैकअप सुरक्षित रूप से प्रोसेस हो रहा है…</string>
     <string name="backup_restored_summary">बैकअप सत्यापित — %1$d नए/अपडेट किए गए आइटम पुनर्स्थापित।</string>
+
+    <string name="engine_mode_title">डाउनलोडर इंजन मोड</string>
+    <string name="engine_mode_subtitle">चुनें कि VD Player लिंक API पर चले या इनबिल्ट Python/yt-dlp कोड इंजन पर।</string>
+    <string name="engine_mode_api_btn">लिंक API</string>
+    <string name="engine_mode_local_btn">इनबिल्ट इंजन</string>
+    <string name="engine_mode_api_active">सक्रिय: लिंक API मोड</string>
+    <string name="engine_mode_local_active">सक्रिय: इनबिल्ट कोड इंजन (yt-dlp + certifi + MediaMuxer)</string>
+    <string name="engine_compliance_note">केवल वही मीडिया डाउनलोड करें जिसका आपके पास अधिकार या अनुमति है।</string>
+    <string name="engine_clean_cache_btn">इंजन कैश साफ करें</string>
+    <string name="engine_cache_cleaned">इंजन की %1$s अस्थायी फ़ाइलें साफ की गईं।</string>
+    <string name="cookie_vault_title">अधिकृत कुकी वॉल्ट</string>
+    <string name="cookie_vault_desc">Android Keystore में एन्क्रिप्टेड (बैकअप में शामिल नहीं)। केवल HTTPS और मिलान डोमेन पर उपयोग होती है।</string>
+    <string name="cookie_vault_profile_label">प्रोफ़ाइल नाम</string>
+    <string name="cookie_vault_sign_in_btn">साइन इन करें</string>
+    <string name="cookie_vault_import_btn">फ़ाइल आयात</string>
+    <string name="cookie_vault_paste_btn">पेस्ट</string>
+    <string name="cookie_vault_verify_btn">जांचें</string>
+    <string name="cookie_vault_clear_btn">साफ करें</string>
+    <string name="cookie_vault_cleared">कुकी वॉल्ट सुरक्षित रूप से साफ हो गया।</string>
+    <string name="cookie_vault_saved">कुकी एन्क्रिप्ट होकर सेव हुईं (%1$d सक्रिय)।</string>
+    <string name="cookie_vault_empty_err">कोई वैध कुकी नहीं मिली।</string>
+    <string name="cookie_vault_diag_btn">सुरक्षित डायग्नोस्टिक्स निर्यात</string>
+    <string name="cookie_vault_diag_ok">सुरक्षित डायग्नोस्टिक्स निर्यात हो गए।</string>
+    <string name="cookie_vault_diag_fail">डायग्नोस्टिक्स निर्यात विफल रहा।</string>
+    <string name="engine_switched_api">लिंक API मोड सक्रिय किया गया।</string>
+    <string name="engine_switched_local">इनबिल्ट कोड इंजन मोड सक्रिय किया गया।</string>
+    <string name="cookie_vault_pick_platform">साइन-इन प्लेटफ़ॉर्म चुनें</string>
+    <string name="cookie_vault_close">बंद करें</string>
 </resources>

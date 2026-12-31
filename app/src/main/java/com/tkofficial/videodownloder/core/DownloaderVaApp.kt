@@ -13,6 +13,9 @@ import coil.memory.MemoryCache
 import com.tkofficial.videodownloder.data.PreferencesRepository
 import com.tkofficial.videodownloder.database.AppDatabase
 import com.tkofficial.videodownloder.download.DownloadManagerEngine
+import com.tkofficial.videodownloder.engine.CookieVault
+import com.tkofficial.videodownloder.engine.DeviceGuardMonitor
+import com.tkofficial.videodownloder.engine.HybridExtractionEngine
 import com.tkofficial.videodownloder.media.MediaStudioEngine
 import com.tkofficial.videodownloder.models.AppLanguage
 import com.tkofficial.videodownloder.network.ApiConfigManager
@@ -53,6 +56,16 @@ class AppContainer(context: Context) {
 
     val linkAnalyzer: LinkAnalyzer = LinkAnalyzer(okHttpClient)
 
+    val cookieVault: CookieVault = CookieVault(context)
+
+    val deviceGuardMonitor: DeviceGuardMonitor = DeviceGuardMonitor(context)
+
+    val hybridExtractionEngine: HybridExtractionEngine = HybridExtractionEngine(
+        context = context,
+        okHttpClient = okHttpClient,
+        cookieVault = cookieVault
+    )
+
     val downloadEngine: DownloadManagerEngine = DownloadManagerEngine(
         context = context,
         okHttpClient = okHttpClient,
@@ -60,7 +73,9 @@ class AppContainer(context: Context) {
         galleryDao = database.galleryDao(),
         systemDao = database.systemDao(),
         prefsRepo = preferencesRepository,
-        notificationHelper = notificationHelper
+        notificationHelper = notificationHelper,
+        hybridExtractionEngine = hybridExtractionEngine,
+        deviceGuardMonitor = deviceGuardMonitor
     )
 
     val mediaLibraryRepository: MediaLibraryRepository = MediaLibraryRepository(
@@ -225,7 +240,38 @@ class DownloaderVaApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader {
         val fetcherDispatcher = Dispatchers.IO.limitedParallelism(6)
         val decoderDispatcher = Dispatchers.Default.limitedParallelism(3)
+        val thumbOkHttp = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val orig = chain.request()
+                val urlStr = orig.url.toString()
+                val referer = HybridExtractionEngine.inferCdnReferer(urlStr)
+                val ua = HybridExtractionEngine.resolveCdnUserAgent(urlStr)
+                val reqBuilder = orig.newBuilder()
+                    .header("User-Agent", ua)
+                    .header("Accept", "image/*,*/*;q=0.8")
+                if (!referer.isNullOrBlank()) {
+                    reqBuilder.header("Referer", referer)
+                }
+                val resp = chain.proceed(reqBuilder.build())
+                if (resp.code in setOf(400, 403) && !referer.isNullOrBlank()) {
+                    resp.close()
+                    val retryReq = orig.newBuilder()
+                        .removeHeader("Referer")
+                        .header("User-Agent", HybridExtractionEngine.DESKTOP_UA)
+                        .header("Accept", "image/*,*/*;q=0.8")
+                        .build()
+                    chain.proceed(retryReq)
+                } else {
+                    resp
+                }
+            }
+            .build()
         return ImageLoader.Builder(this)
+            .okHttpClient(thumbOkHttp)
             .fetcherDispatcher(fetcherDispatcher)
             .decoderDispatcher(decoderDispatcher)
             .bitmapFactoryMaxParallelism(4)

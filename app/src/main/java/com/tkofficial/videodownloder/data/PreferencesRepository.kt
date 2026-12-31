@@ -15,6 +15,7 @@ import com.tkofficial.videodownloder.models.ApiPlatformSlot
 import com.tkofficial.videodownloder.models.AppLanguage
 import com.tkofficial.videodownloder.models.AspectRatioMode
 import com.tkofficial.videodownloder.models.DecoderMode
+import com.tkofficial.videodownloder.models.DownloaderEngineMode
 import com.tkofficial.videodownloder.models.PlatformApiEntry
 import com.tkofficial.videodownloder.models.ThemeConfig
 import kotlinx.coroutines.NonCancellable
@@ -93,6 +94,9 @@ data class AppSettings(
     // Multi-platform encrypted API slots (All-in-One, TikTok, YouTube, Instagram, Facebook, Snapchat)
     val platformApis: Map<ApiPlatformSlot, PlatformApiEntry> = emptyMap(),
 
+    // Dual downloader engine switcher (default keeps existing Link API behavior until switched)
+    val downloaderEngineMode: DownloaderEngineMode = DownloaderEngineMode.API_LINK,
+
     // Privacy & Security
     val appLockEnabled: Boolean = false,
     val biometricEnabled: Boolean = false,
@@ -161,6 +165,7 @@ class PreferencesRepository(private val context: Context) {
         val BACKUP_EXTRACTOR_URL = stringPreferencesKey("backup_extractor_url")
         val EXTRACTOR_KEY_ENC = stringPreferencesKey("encrypted_extractor_key")
         val PLATFORM_APIS_JSON = stringPreferencesKey("platform_apis_json")
+        val DOWNLOADER_ENGINE_MODE = stringPreferencesKey("downloader_engine_mode")
         val APP_LOCK = booleanPreferencesKey("app_lock_enabled")
         val BIOMETRIC = booleanPreferencesKey("biometric_enabled")
         val AUTO_LOCK_SEC = intPreferencesKey("auto_lock_seconds")
@@ -304,6 +309,9 @@ class PreferencesRepository(private val context: Context) {
             backupExtractorEndpoint = prefs[Keys.BACKUP_EXTRACTOR_URL] ?: "",
             encryptedExtractorApiKey = prefs[Keys.EXTRACTOR_KEY_ENC] ?: "",
             platformApis = platformApis,
+            downloaderEngineMode = runCatching {
+                DownloaderEngineMode.valueOf(prefs[Keys.DOWNLOADER_ENGINE_MODE] ?: DownloaderEngineMode.API_LINK.name)
+            }.getOrDefault(DownloaderEngineMode.API_LINK),
             appLockEnabled = prefs[Keys.APP_LOCK] ?: false,
             biometricEnabled = prefs[Keys.BIOMETRIC] ?: false,
             autoLockSeconds = prefs[Keys.AUTO_LOCK_SEC] ?: 60,
@@ -366,6 +374,9 @@ class PreferencesRepository(private val context: Context) {
                 backupExtractorEndpoint = prefs[Keys.BACKUP_EXTRACTOR_URL] ?: "",
                 encryptedExtractorApiKey = prefs[Keys.EXTRACTOR_KEY_ENC] ?: "",
                 platformApis = decodePlatformApis(prefs[Keys.PLATFORM_APIS_JSON]),
+                downloaderEngineMode = runCatching {
+                    DownloaderEngineMode.valueOf(prefs[Keys.DOWNLOADER_ENGINE_MODE] ?: DownloaderEngineMode.API_LINK.name)
+                }.getOrDefault(DownloaderEngineMode.API_LINK),
                 appLockEnabled = prefs[Keys.APP_LOCK] ?: false,
                 biometricEnabled = prefs[Keys.BIOMETRIC] ?: false,
                 autoLockSeconds = prefs[Keys.AUTO_LOCK_SEC] ?: 60,
@@ -425,6 +436,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.PLATFORM_APIS_JSON] = encodedApis
             cachedPlatformApisRaw = encodedApis
             cachedPlatformApis = updated.platformApis
+            prefs[Keys.DOWNLOADER_ENGINE_MODE] = updated.downloaderEngineMode.name
             prefs[Keys.APP_LOCK] = updated.appLockEnabled
             prefs[Keys.BIOMETRIC] = updated.biometricEnabled
             prefs[Keys.AUTO_LOCK_SEC] = updated.autoLockSeconds
