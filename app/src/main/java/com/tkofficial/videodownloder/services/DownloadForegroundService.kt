@@ -35,18 +35,29 @@ class DownloadForegroundService : Service() {
 
         acquireWakeLock()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NotificationHelper.FOREGROUND_SERVICE_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(NotificationHelper.FOREGROUND_SERVICE_ID, notification)
+        val startedForeground = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NotificationHelper.FOREGROUND_SERVICE_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NotificationHelper.FOREGROUND_SERVICE_ID, notification)
+            }
+            true
+        } catch (_: Throwable) {
+            releaseWakeLock()
+            stopSelf()
+            false
+        }
+        if (!startedForeground) {
+            return START_NOT_STICKY
         }
 
         if (collectorJob == null || collectorJob?.isActive != true) {
-            val notifManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val notifManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return START_NOT_STICKY
             val downloadDao = app.container.database.downloadDao()
             var sawActive = false
 

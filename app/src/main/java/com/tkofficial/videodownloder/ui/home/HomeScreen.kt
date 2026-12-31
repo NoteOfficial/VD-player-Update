@@ -112,6 +112,7 @@ import com.tkofficial.videodownloder.core.LocaleHelper
 import com.tkofficial.videodownloder.core.openAppDetailsSettings
 import com.tkofficial.videodownloder.database.DownloadEntity
 import com.tkofficial.videodownloder.models.AnalyzedMedia
+import com.tkofficial.videodownloder.models.DownloaderEngineMode
 import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.models.MediaFormatOption
 import com.tkofficial.videodownloder.models.UiState
@@ -145,7 +146,8 @@ fun HomeScreen(
     onOpenVault: () -> Unit,
     onOpenStorageAnalyzer: () -> Unit,
     onOpenHistory: () -> Unit,
-    onPlayVideo: (uri: String, title: String) -> Unit
+    onPlayVideo: (uri: String, title: String) -> Unit,
+    onOpenEngineSettings: () -> Unit = onOpenSettings
 ) {
     val context = LocalContext.current
     val tokens = LocalVaTokens.current
@@ -253,7 +255,8 @@ fun HomeScreen(
         item(key = "home_smart_downloader", contentType = "downloader") {
             HomeSmartDownloaderSection(
                 viewModel = viewModel,
-                onScheduleOption = { media, opt -> scheduleTarget = media to opt }
+                onScheduleOption = { media, opt -> scheduleTarget = media to opt },
+                onOpenEngineSettings = onOpenEngineSettings
             )
         }
 
@@ -554,10 +557,12 @@ private fun HomeSearchBar(viewModel: HomeViewModel) {
 @Composable
 private fun HomeSmartDownloaderSection(
     viewModel: HomeViewModel,
-    onScheduleOption: (AnalyzedMedia, MediaFormatOption) -> Unit
+    onScheduleOption: (AnalyzedMedia, MediaFormatOption) -> Unit,
+    onOpenEngineSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val tokens = LocalVaTokens.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
     val batchMode by viewModel.batchMode.collectAsStateWithLifecycle()
     val analysisState by viewModel.analysisState.collectAsStateWithLifecycle()
@@ -565,6 +570,7 @@ private fun HomeSmartDownloaderSection(
     val analysisStatusText by viewModel.analysisStatusText.collectAsStateWithLifecycle()
     val isBatchProcessing by viewModel.isBatchProcessing.collectAsStateWithLifecycle()
     val isEnqueuing by viewModel.isEnqueuing.collectAsStateWithLifecycle()
+    val isLocalEngine = settings.downloaderEngineMode == DownloaderEngineMode.LOCAL_ENGINE
 
     VaCard(highlighted = true) {
         Row(
@@ -588,18 +594,58 @@ private fun HomeSmartDownloaderSection(
 
         Spacer(Modifier.height(10.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = !batchMode,
+                    onClick = { viewModel.setBatchMode(false) },
+                    label = { Text(stringResource(R.string.mode_single_link)) },
+                    modifier = Modifier.testTag("single_mode_chip")
+                )
+                FilterChip(
+                    selected = batchMode,
+                    onClick = { viewModel.setBatchMode(true) },
+                    label = { Text(stringResource(R.string.mode_batch_links)) },
+                    modifier = Modifier.testTag("batch_mode_chip")
+                )
+            }
+            VaIconButton(
+                onClick = onOpenEngineSettings,
+                modifier = Modifier.size(48.dp).testTag("home_engine_settings_btn")
+            ) {
+                Icon(
+                    Icons.Rounded.Settings,
+                    contentDescription = stringResource(R.string.engine_mode_title),
+                    tint = tokens.iconTint
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             FilterChip(
-                selected = !batchMode,
-                onClick = { viewModel.setBatchMode(false) },
-                label = { Text(stringResource(R.string.mode_single_link)) },
-                modifier = Modifier.testTag("single_mode_chip")
+                selected = !isLocalEngine,
+                onClick = { viewModel.setDownloaderEngineMode(DownloaderEngineMode.API_LINK) },
+                label = { Text(stringResource(R.string.engine_mode_api_btn)) },
+                modifier = Modifier.testTag("home_engine_api_chip")
             )
             FilterChip(
-                selected = batchMode,
-                onClick = { viewModel.setBatchMode(true) },
-                label = { Text(stringResource(R.string.mode_batch_links)) },
-                modifier = Modifier.testTag("batch_mode_chip")
+                selected = isLocalEngine,
+                onClick = { viewModel.setDownloaderEngineMode(DownloaderEngineMode.LOCAL_ENGINE) },
+                label = { Text(stringResource(R.string.engine_mode_local_btn)) },
+                modifier = Modifier.testTag("home_engine_local_chip")
             )
         }
 
@@ -625,8 +671,8 @@ private fun HomeSmartDownloaderSection(
                 Row {
                     VaIconButton(
                         onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                             if (clip.isNotBlank()) viewModel.onUrlChange(clip)
                         },
                         modifier = Modifier.testTag("paste_url_btn")

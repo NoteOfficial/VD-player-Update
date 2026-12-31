@@ -430,7 +430,8 @@ class MainActivity : AppCompatActivity() {
                                             onOpenHistory = { navController.navigate(DownloadHistoryRoute) },
                                             onPlayVideo = { uri, title ->
                                                 navController.navigate(VideoPlaybackRoute(uri, title))
-                                            }
+                                            },
+                                            onOpenEngineSettings = { navController.navigate(SettingsCenterRoute("api")) }
                                         )
                                     }
 

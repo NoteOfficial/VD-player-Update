@@ -103,6 +103,20 @@ object MediaMuxerProcessor {
             else DEFAULT_BUFFER_BYTES
         }.getOrDefault(DEFAULT_BUFFER_BYTES)
 
+    internal fun mapExtractorFlagsToMuxerFlags(sampleFlags: Int): Int {
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED) != 0) {
+            error("DRM_PROTECTED: Encrypted media samples cannot be remuxed")
+        }
+        var muxFlags = 0
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            muxFlags = muxFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+        }
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+            muxFlags = muxFlags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+        }
+        return muxFlags
+    }
+
     private fun copyTrack(
         extractor: MediaExtractor,
         muxer: MediaMuxer,
@@ -125,7 +139,7 @@ object MediaMuxerProcessor {
             info.offset = 0
             info.size = sampleSize
             info.presentationTimeUs = pts
-            info.flags = extractor.sampleFlags
+            info.flags = mapExtractorFlagsToMuxerFlags(extractor.sampleFlags)
             muxer.writeSampleData(trackIndex, buffer, info)
             extractor.advance()
         }

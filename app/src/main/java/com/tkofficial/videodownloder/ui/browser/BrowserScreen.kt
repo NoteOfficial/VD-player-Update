@@ -115,6 +115,7 @@ fun BrowserScreen(
     val currentTab = tabs.getOrElse(activeIdx) { tabs.first() }
     var addressText by remember(currentTab.id, currentTab.url) { mutableStateOf(currentTab.url) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var webViewInitError by remember { mutableStateOf<String?>(null) }
     var webCanGoBack by remember { mutableStateOf(false) }
     val latestTabId by androidx.compose.runtime.rememberUpdatedState(currentTab.id)
     val latestAllowHttp by androidx.compose.runtime.rememberUpdatedState(settings.allowCleartextHttp)
@@ -245,8 +246,8 @@ fun BrowserScreen(
                         leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
                         onClick = {
                             showMenu = false
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("URL", currentTab.url))
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("URL", currentTab.url))
                             scope.launch {
                                 snackbarHostState.showSnackbar(
                                     LocaleHelper.getLocalizedString(context, settings.language, R.string.browser_copied_link)
@@ -302,141 +303,172 @@ fun BrowserScreen(
 
         // WebView Viewport
         Box(modifier = Modifier.weight(1f)) {
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        this.settings.apply {
-                            javaScriptEnabled = settings.browserJavaScriptEnabled
-                            domStorageEnabled = true
-                            allowFileAccess = false
-                            allowContentAccess = false
-                            @Suppress("DEPRECATION")
-                            allowFileAccessFromFileURLs = false
-                            @Suppress("DEPRECATION")
-                            allowUniversalAccessFromFileURLs = false
-                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                safeBrowsingEnabled = true
-                            }
-                            useWideViewPort = true
-                            loadWithOverviewMode = true
-                        }
-
-                        webChromeClient = object : WebChromeClient() {
-                            private var lastProgress = -1
-
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                if (newProgress == 0 || newProgress == 100 || kotlin.math.abs(newProgress - lastProgress) >= 5) {
-                                    lastProgress = newProgress
-                                    viewModel.updateActiveTab(progress = newProgress, isLoading = newProgress < 100)
+            val wvErr = webViewInitError
+            if (wvErr != null) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = wvErr,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.danger
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    VaButton(onClick = { onSendToDownloader(currentTab.url) }) {
+                        Text(stringResource(R.string.browser_send_to_dl))
+                    }
+                }
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        runCatching {
+                            WebView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                this.settings.apply {
+                                    javaScriptEnabled = settings.browserJavaScriptEnabled
+                                    domStorageEnabled = true
+                                    allowFileAccess = false
+                                    allowContentAccess = false
+                                    @Suppress("DEPRECATION")
+                                    allowFileAccessFromFileURLs = false
+                                    @Suppress("DEPRECATION")
+                                    allowUniversalAccessFromFileURLs = false
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        safeBrowsingEnabled = true
+                                    }
+                                    useWideViewPort = true
+                                    loadWithOverviewMode = true
                                 }
-                            }
 
-                            override fun onReceivedTitle(view: WebView?, title: String?) {
-                                if (!title.isNullOrBlank()) {
-                                    viewModel.updateActiveTab(title = title)
-                                }
-                            }
-                        }
+                                webChromeClient = object : WebChromeClient() {
+                                    private var lastProgress = -1
 
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                                viewModel.clearDetectedMedia()
-                                webCanGoBack = view?.canGoBack() == true
-                            }
-
-                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                val reqUri = request?.url ?: return false
-                                val scheme = reqUri.scheme?.lowercase().orEmpty()
-                                return when {
-                                    scheme == "https" -> false
-                                    scheme == "http" -> !latestAllowHttp
-                                    scheme in setOf("javascript", "file", "content", "data", "about") -> true
-                                    else -> {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, reqUri))
+                                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                        if (newProgress == 0 || newProgress == 100 || kotlin.math.abs(newProgress - lastProgress) >= 5) {
+                                            lastProgress = newProgress
+                                            viewModel.updateActiveTab(progress = newProgress, isLoading = newProgress < 100)
                                         }
-                                        true
+                                    }
+
+                                    override fun onReceivedTitle(view: WebView?, title: String?) {
+                                        if (!title.isNullOrBlank()) {
+                                            viewModel.updateActiveTab(title = title)
+                                        }
                                     }
                                 }
-                            }
 
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                webCanGoBack = view?.canGoBack() == true
-                                val resolvedUrl = url ?: return
-                                val pageTitle = view?.title ?: resolvedUrl
-                                viewModel.updateActiveTab(url = resolvedUrl, title = pageTitle, isLoading = false, progress = 100)
-                                viewModel.recordVisit(pageTitle, resolvedUrl)
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                        viewModel.clearDetectedMedia()
+                                        webCanGoBack = view?.canGoBack() == true
+                                    }
 
-                                if (viewModel.snifferEnabledSnapshot) {
-                                    view?.evaluateJavascript(
-                                        """
-                                        (function() {
-                                            var urls = [];
-                                            document.querySelectorAll('video,video source,audio,audio source').forEach(function(el) {
-                                                if (el.src && el.src.startsWith('http')) urls.push(el.src);
-                                            });
-                                            return JSON.stringify(urls);
-                                        })();
-                                        """.trimIndent()
-                                    ) { raw ->
-                                        val clean = raw?.trim('"')?.replace("\\\"", "\"") ?: return@evaluateJavascript
-                                        if (clean.startsWith("[")) {
-                                            clean.removePrefix("[").removeSuffix("]")
-                                                .split(",")
-                                                .map { it.trim().trim('"') }
-                                                .filter { it.startsWith("http") }
-                                                .forEach { foundUrl ->
-                                                    val mime = if (foundUrl.contains(".mp3", true) || foundUrl.contains(".m4a", true)) "audio/mpeg" else "video/mp4"
-                                                    viewModel.onMediaUrlSniffed(foundUrl, mime, pageTitle)
+                                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                        val reqUri = request?.url ?: return false
+                                        val scheme = reqUri.scheme?.lowercase().orEmpty()
+                                        return when {
+                                            scheme == "https" -> false
+                                            scheme == "http" -> !latestAllowHttp
+                                            scheme in setOf("javascript", "file", "content", "data", "about") -> true
+                                            else -> {
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, reqUri))
                                                 }
+                                                true
+                                            }
                                         }
                                     }
-                                }
-                            }
 
-                            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                                if (viewModel.snifferEnabledSnapshot) {
-                                    val reqUrl = request?.url?.toString()
-                                    if (!reqUrl.isNullOrBlank()) {
-                                        val qIdx = reqUrl.indexOf('?')
-                                        val cleanEnd = if (qIdx >= 0) qIdx else reqUrl.length
-                                        val detectedMime = when {
-                                            reqUrl.regionMatches(cleanEnd - 4, ".mp4", 0, 4, ignoreCase = true) ||
-                                                reqUrl.regionMatches(cleanEnd - 4, ".m4v", 0, 4, ignoreCase = true) -> "video/mp4"
-                                            reqUrl.regionMatches(cleanEnd - 5, ".webm", 0, 5, ignoreCase = true) -> "video/webm"
-                                            reqUrl.regionMatches(cleanEnd - 4, ".mp3", 0, 4, ignoreCase = true) -> "audio/mpeg"
-                                            reqUrl.regionMatches(cleanEnd - 4, ".m4a", 0, 4, ignoreCase = true) -> "audio/mp4"
-                                            reqUrl.regionMatches(cleanEnd - 4, ".ogg", 0, 4, ignoreCase = true) -> "audio/ogg"
-                                            else -> null
-                                        }
-                                        if (detectedMime != null) {
-                                            viewModel.onMediaUrlSniffed(reqUrl, detectedMime, viewModel.activeTabTitleSnapshot)
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        webCanGoBack = view?.canGoBack() == true
+                                        val resolvedUrl = url ?: return
+                                        val pageTitle = view?.title ?: resolvedUrl
+                                        viewModel.updateActiveTab(url = resolvedUrl, title = pageTitle, isLoading = false, progress = 100)
+                                        viewModel.recordVisit(pageTitle, resolvedUrl)
+
+                                        if (viewModel.snifferEnabledSnapshot) {
+                                            view?.evaluateJavascript(
+                                                """
+                                                (function() {
+                                                    var urls = [];
+                                                    document.querySelectorAll('video,video source,audio,audio source').forEach(function(el) {
+                                                        if (el.src && el.src.startsWith('http')) urls.push(el.src);
+                                                    });
+                                                    return JSON.stringify(urls);
+                                                })();
+                                                """.trimIndent()
+                                            ) { raw ->
+                                                runCatching {
+                                                    val unwrapped = org.json.JSONTokener(raw ?: return@runCatching).nextValue() as? String
+                                                        ?: return@runCatching
+                                                    val arr = org.json.JSONArray(unwrapped)
+                                                    for (i in 0 until arr.length()) {
+                                                        val foundUrl = arr.optString(i).trim()
+                                                        if (foundUrl.startsWith("http", ignoreCase = true)) {
+                                                            val mime = if (foundUrl.contains(".mp3", true) || foundUrl.contains(".m4a", true)) {
+                                                                "audio/mpeg"
+                                                            } else {
+                                                                "video/mp4"
+                                                            }
+                                                            viewModel.onMediaUrlSniffed(foundUrl, mime, pageTitle)
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
-                                }
-                                return super.shouldInterceptRequest(view, request)
-                            }
-                        }
 
-                        val restored = viewModel.restoreTabWebViewState(currentTab.id, this)
-                        if (!restored) {
-                            loadUrl(currentTab.url)
+                                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                                        runCatching {
+                                            if (viewModel.snifferEnabledSnapshot) {
+                                                val reqUrl = request?.url?.toString()
+                                                if (!reqUrl.isNullOrBlank()) {
+                                                    val qIdx = reqUrl.indexOf('?')
+                                                    val cleanEnd = if (qIdx >= 0) qIdx else reqUrl.length
+                                                    val detectedMime = when {
+                                                        reqUrl.regionMatches(cleanEnd - 4, ".mp4", 0, 4, ignoreCase = true) ||
+                                                            reqUrl.regionMatches(cleanEnd - 4, ".m4v", 0, 4, ignoreCase = true) -> "video/mp4"
+                                                        reqUrl.regionMatches(cleanEnd - 5, ".webm", 0, 5, ignoreCase = true) -> "video/webm"
+                                                        reqUrl.regionMatches(cleanEnd - 4, ".mp3", 0, 4, ignoreCase = true) -> "audio/mpeg"
+                                                        reqUrl.regionMatches(cleanEnd - 4, ".m4a", 0, 4, ignoreCase = true) -> "audio/mp4"
+                                                        reqUrl.regionMatches(cleanEnd - 4, ".ogg", 0, 4, ignoreCase = true) -> "audio/ogg"
+                                                        else -> null
+                                                    }
+                                                    if (detectedMime != null) {
+                                                        viewModel.onMediaUrlSniffed(reqUrl, detectedMime, viewModel.activeTabTitleSnapshot)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        return super.shouldInterceptRequest(view, request)
+                                    }
+                                }
+
+                                val restored = viewModel.restoreTabWebViewState(currentTab.id, this)
+                                if (!restored) {
+                                    loadUrl(currentTab.url)
+                                }
+                                webViewRef = this
+                            }
+                        }.getOrElse { ex ->
+                            webViewInitError = "Built-in browser WebView is unavailable on this device (${ex.javaClass.simpleName})."
+                            android.view.View(ctx)
                         }
-                        webViewRef = this
-                    }
-                },
-                update = { wv ->
-                    if (wv.settings.javaScriptEnabled != latestJsEnabled) {
-                        wv.settings.javaScriptEnabled = latestJsEnabled
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                    },
+                    update = { wv ->
+                        if (wv is WebView && wv.settings.javaScriptEnabled != latestJsEnabled) {
+                            wv.settings.javaScriptEnabled = latestJsEnabled
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             // Media Detected Floating Action Pill
             androidx.compose.animation.AnimatedVisibility(

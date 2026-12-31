@@ -3,10 +3,13 @@ package com.tkofficial.videodownloder
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.tkofficial.videodownloder.data.PreferencesRepository
+import android.media.MediaCodec
+import android.media.MediaExtractor
 import com.tkofficial.videodownloder.engine.HybridExtractionEngine
 import com.tkofficial.videodownloder.engine.KotlinDirectExtractor
 import com.tkofficial.videodownloder.engine.LocalProgressBridge
 import com.tkofficial.videodownloder.engine.LogSanitizer
+import com.tkofficial.videodownloder.engine.MediaMuxerProcessor
 import com.tkofficial.videodownloder.engine.StoragePreflight
 import com.tkofficial.videodownloder.engine.isTrustedHttpsLoginUrl
 import com.tkofficial.videodownloder.models.DownloaderEngineMode
@@ -183,5 +186,27 @@ class LocalEngineCoreTest {
 
         val throwingBridge = LocalProgressBridge { throw IllegalStateException("boom") }
         throwingBridge.emit("{}")
+    }
+
+    @Test
+    fun `MediaMuxerProcessor maps extractor flags to MediaCodec buffer flags and rejects encrypted samples`() {
+        assertEquals(0, MediaMuxerProcessor.mapExtractorFlagsToMuxerFlags(0))
+        assertEquals(
+            MediaCodec.BUFFER_FLAG_KEY_FRAME,
+            MediaMuxerProcessor.mapExtractorFlagsToMuxerFlags(MediaExtractor.SAMPLE_FLAG_SYNC)
+        )
+        assertEquals(
+            MediaCodec.BUFFER_FLAG_KEY_FRAME or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME,
+            MediaMuxerProcessor.mapExtractorFlagsToMuxerFlags(
+                MediaExtractor.SAMPLE_FLAG_SYNC or MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME
+            )
+        )
+        var rejectedEncrypted = false
+        try {
+            MediaMuxerProcessor.mapExtractorFlagsToMuxerFlags(MediaExtractor.SAMPLE_FLAG_ENCRYPTED)
+        } catch (e: IllegalStateException) {
+            rejectedEncrypted = e.message?.contains("DRM_PROTECTED") == true
+        }
+        assertTrue(rejectedEncrypted)
     }
 }

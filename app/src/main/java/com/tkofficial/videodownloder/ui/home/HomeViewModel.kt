@@ -185,6 +185,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _analysisState.value = UiState.Idle
     }
 
+    fun setDownloaderEngineMode(mode: DownloaderEngineMode) {
+        viewModelScope.launch {
+            prefsRepo.updateSettings { it.copy(downloaderEngineMode = mode) }
+            _statusMessage.value = if (mode == DownloaderEngineMode.LOCAL_ENGINE) {
+                locString(R.string.engine_switched_local)
+            } else {
+                locString(R.string.engine_switched_api)
+            }
+        }
+    }
+
     fun setSearchQuery(q: String) {
         _searchQuery.value = q
     }
