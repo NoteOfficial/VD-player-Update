@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -105,7 +106,19 @@ fun CookieCaptureWebViewDialog(
     onCaptured: (String) -> Unit
 ) {
     var currentUrl by remember { mutableStateOf(initialUrl) }
+    var webViewError by remember { mutableStateOf<String?>(null) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
     val safeStartUrl = if (isTrustedHttpsLoginUrl(initialUrl)) initialUrl else "https://m.facebook.com/login/"
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                webViewRef?.stopLoading()
+                webViewRef?.destroy()
+            }
+            webViewRef = null
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -118,49 +131,76 @@ fun CookieCaptureWebViewDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
-                AndroidView(
-                    modifier = Modifier.fillMaxWidth().height(340.dp),
-                    factory = { ctx: Context ->
-                        WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.allowFileAccess = false
-                            settings.allowContentAccess = false
-                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): Boolean {
-                                    val url = request?.url?.toString().orEmpty()
-                                    if (!isTrustedHttpsLoginUrl(url)) return true
-                                    currentUrl = url
-                                    return false
-                                }
+                val err = webViewError
+                if (err != null) {
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                } else {
+                    AndroidView(
+                        modifier = Modifier.fillMaxWidth().height(340.dp),
+                        factory = { ctx: Context ->
+                            runCatching {
+                                WebView(ctx).apply {
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.allowFileAccess = false
+                                    settings.allowContentAccess = false
+                                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    runCatching { CookieManager.getInstance().setAcceptCookie(true) }
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(
+                                            view: WebView?,
+                                            request: WebResourceRequest?
+                                        ): Boolean {
+                                            val url = request?.url?.toString().orEmpty()
+                                            if (!isTrustedHttpsLoginUrl(url)) return true
+                                            currentUrl = url
+                                            return false
+                                        }
+                                    }
+                                    loadUrl(safeStartUrl)
+                                }.also { webViewRef = it }
+                            }.getOrElse { ex ->
+                                webViewError = "WebView unavailable on this device. Please use Paste Cookies instead. (${ex.javaClass.simpleName})"
+                                android.view.View(ctx)
                             }
-                            loadUrl(safeStartUrl)
                         }
-                    }
-                )
+                    )
+                }
             }
         },
         confirmButton = {
             Row {
                 VaButton(
+                    enabled = webViewError == null,
                     onClick = {
-                        val cm = CookieManager.getInstance()
-                        val raw = cm.getCookie(currentUrl).orEmpty()
-                            .ifBlank { cm.getCookie("https://${targetDomain.trimStart('.')}/").orEmpty() }
-                        val formatted = if (raw.isNotBlank()) {
-                            val parsed = CookieFormatter.parseAndNormalize(raw, targetDomain)
-                            CookieFormatter.toNetscapeString(parsed)
-                        } else {
-                            ""
-                        }
-                        // Immediately wipe plaintext WebView cookies
-                        cm.removeAllCookies(null)
-                        cm.flush()
+                        val bareDomain = targetDomain.trim().trimStart('.').lowercase()
+                        val urlsToCheck = buildList {
+                            add(currentUrl)
+                            if (bareDomain.isNotBlank()) {
+                                add("https://$bareDomain/")
+                                add("https://www.$bareDomain/")
+                                add("https://m.$bareDomain/")
+                            }
+                        }.distinct()
+
+                        val formatted = runCatching {
+                            val cm = CookieManager.getInstance()
+                            var merged = emptyList<ParsedCookie>()
+                            for (u in urlsToCheck) {
+                                val raw = cm.getCookie(u).orEmpty()
+                                if (raw.isNotBlank()) {
+                                    val parsed = CookieFormatter.parseAndNormalize(raw, targetDomain)
+                                    merged = CookieFormatter.mergeCookies(merged, parsed)
+                                }
+                            }
+                            cm.removeAllCookies(null)
+                            cm.flush()
+                            if (merged.isNotEmpty()) CookieFormatter.toNetscapeString(merged) else ""
+                        }.getOrDefault("")
                         onCaptured(formatted)
                     },
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp)
@@ -169,8 +209,11 @@ fun CookieCaptureWebViewDialog(
         },
         dismissButton = {
             VaTextButton(onClick = {
-                CookieManager.getInstance().removeAllCookies(null)
-                CookieManager.getInstance().flush()
+                runCatching {
+                    val cm = CookieManager.getInstance()
+                    cm.removeAllCookies(null)
+                    cm.flush()
+                }
                 onDismiss()
             }) { Text("Cancel") }
         }

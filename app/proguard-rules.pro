@@ -63,7 +63,9 @@
 -dontwarn retrofit2.**
 -keep class coil.** { *; }
 
-# Keep Chaquopy Python bridge classes
+# Keep Chaquopy Python bridge classes & Kotlin engine callbacks
 -keep class com.chaquo.python.** { *; }
 -dontwarn com.chaquo.python.**
+-keep class com.tkofficial.videodownloder.engine.** { *; }
+-keepclassmembers class com.tkofficial.videodownloder.engine.** { *; }
 

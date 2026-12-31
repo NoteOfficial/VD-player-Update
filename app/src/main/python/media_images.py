@@ -13,14 +13,43 @@ import json
 import os
 import re
 import socket
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Dict, List, Optional, Tuple
 
+try:
+    import certifi
+
+    _CERTIFI_CA = certifi.where()
+    if _CERTIFI_CA and os.path.isfile(_CERTIFI_CA):
+        os.environ.setdefault("SSL_CERT_FILE", _CERTIFI_CA)
+        os.environ.setdefault("REQUESTS_CA_BUNDLE", _CERTIFI_CA)
+        os.environ.setdefault("CURL_CA_BUNDLE", _CERTIFI_CA)
+    else:
+        _CERTIFI_CA = None
+except Exception:
+    _CERTIFI_CA = None
+
+
+def _build_ssl_context() -> ssl.SSLContext:
+    """Create a verified TLS context using certifi's CA bundle (required inside Android Chaquopy)."""
+    try:
+        if _CERTIFI_CA and os.path.isfile(_CERTIFI_CA):
+            return ssl.create_default_context(cafile=_CERTIFI_CA)
+    except Exception:
+        pass
+    return ssl.create_default_context()
+
+
 DESKTOP_CHROME_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
+MOBILE_ANDROID_UA = (
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 )
 CRAWLER_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
 
@@ -32,6 +61,7 @@ MIME_TO_EXT = {
     "image/gif": "gif",
     "image/avif": "avif",
     "video/mp4": "mp4",
+    "video/webm": "webm",
     "audio/mpeg": "mp3",
     "audio/mp4": "m4a",
 }
@@ -107,7 +137,7 @@ def validate_safe_url(url: str, resolve_dns: bool = False) -> Tuple[bool, str]:
                         return False, "Hostname resolves to blocked IP address"
                 except ValueError:
                     continue
-        except socket.gaierror:
+        except Exception:
             pass
     return True, ""
 
@@ -130,7 +160,7 @@ def _load_cookies(cookie_file: Optional[str]) -> http.cookiejar.CookieJar:
                 parts = line.split("\t")
                 if len(parts) < 7:
                     continue
-                domain, flag, path, secure_str, expires_str, name, value = parts[:7]
+                domain, _flag, path, secure_str, expires_str, name, value = parts[:7]
                 domain = domain.strip()
                 name = name.strip()
                 if not domain or not name:
@@ -214,13 +244,20 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         new_req = super().redirect_request(req, fp, code, msg, headers, abs_url)
         if new_req is None:
             return None
-        # Recompute or strip Cookie header strictly per destination host/HTTPS
         new_req.headers.pop("Cookie", None)
         new_req.unredirected_hdrs.pop("Cookie", None)
         ch = _cookie_header_for_url(abs_url, self._jar)
         if ch:
             new_req.add_header("Cookie", ch)
         return new_req
+
+
+def _build_opener(jar: http.cookiejar.CookieJar) -> urllib.request.OpenerDirector:
+    ssl_ctx = _build_ssl_context()
+    return urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ssl_ctx),
+        _SafeRedirectHandler(jar),
+    )
 
 
 def _fetch_text(
@@ -234,7 +271,7 @@ def _fetch_text(
     if not ok:
         raise ValueError(reason)
     jar = _load_cookies(cookie_file)
-    opener = urllib.request.build_opener(_SafeRedirectHandler(jar))
+    opener = _build_opener(jar)
     headers = {
         "User-Agent": user_agent,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -256,9 +293,10 @@ def _head_exists(url: str, timeout: int = 8) -> bool:
     ok, _ = validate_safe_url(url, resolve_dns=False)
     if not ok:
         return False
+    opener = _build_opener(http.cookiejar.CookieJar())
     req = urllib.request.Request(url, headers={"User-Agent": DESKTOP_CHROME_UA}, method="HEAD")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             return 200 <= resp.status < 300
     except Exception:
         return False
@@ -278,6 +316,71 @@ def _extract_youtube_id(url: str) -> Optional[str]:
         if m:
             return m.group(1)
     return None
+
+
+def _extract_html_title(page_html: str, fallback: str) -> str:
+    for pat in (
+        r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:title["\']',
+        r'<title[^>]*>(.*?)</title>',
+    ):
+        m = re.search(pat, page_html, flags=re.IGNORECASE | re.DOTALL)
+        if m:
+            t = re.sub(r"\s+", " ", html.unescape(m.group(1))).strip()
+            if t:
+                return t[:100]
+    return fallback
+
+
+def _extract_meta_videos_and_audios(page_html: str, base_url: str) -> Tuple[List[Dict], List[Dict]]:
+    videos: List[Dict] = []
+    audios: List[Dict] = []
+    seen_v = set()
+    seen_a = set()
+
+    def add_video(raw: str, label: str):
+        u = _decode_json_url(raw)
+        if not u:
+            return
+        if not u.startswith(("http://", "https://")):
+            u = urllib.parse.urljoin(base_url, u)
+        ok, _ = validate_safe_url(u, resolve_dns=False)
+        if not ok or u in seen_v:
+            return
+        seen_v.add(u)
+        videos.append({"url": u, "title": label, "ext": "mp4"})
+
+    def add_audio(raw: str, label: str):
+        u = _decode_json_url(raw)
+        if not u:
+            return
+        if not u.startswith(("http://", "https://")):
+            u = urllib.parse.urljoin(base_url, u)
+        ok, _ = validate_safe_url(u, resolve_dns=False)
+        if not ok or u in seen_a:
+            return
+        seen_a.add(u)
+        audios.append({"url": u, "title": label, "ext": "mp3"})
+
+    for pat in (
+        r'<meta[^>]+property=["\']og:video(?::secure_url|:url)?["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:video(?::secure_url|:url)?["\']',
+        r'<video[^>]+src=["\']([^"\']+)["\']',
+        r'<source[^>]+src=["\']([^"\']+\.(?:mp4|webm|m4v)(?:\?[^"\']*)?)["\']',
+    ):
+        for m in re.finditer(pat, page_html, flags=re.IGNORECASE):
+            cand = m.group(1)
+            if ".m3u8" not in cand.lower():
+                add_video(cand, "Video")
+
+    for pat in (
+        r'<audio[^>]+src=["\']([^"\']+)["\']',
+        r'<source[^>]+src=["\']([^"\']+\.(?:mp3|m4a|aac|ogg)(?:\?[^"\']*)?)["\']',
+    ):
+        for m in re.finditer(pat, page_html, flags=re.IGNORECASE):
+            add_audio(m.group(1), "Audio")
+
+    return videos, audios
 
 
 def _extract_meta_images(page_html: str, base_url: str) -> List[Dict]:
@@ -314,7 +417,7 @@ def _extract_meta_images(page_html: str, base_url: str) -> List[Dict]:
         for m in re.finditer(pattern, page_html, flags=re.IGNORECASE):
             add_item(m.group(1), "Cover Image")
 
-    # Pick highest-width srcset candidate per <img>
+    # Pick highest-width srcset candidate per <img>, plus fallback src/data-src
     for img_tag in re.finditer(r'<img\b[^>]*>', page_html, flags=re.IGNORECASE):
         tag = img_tag.group(0)
         srcset_m = re.search(r'srcset=["\']([^"\']+)["\']', tag, flags=re.IGNORECASE)
@@ -335,13 +438,26 @@ def _extract_meta_images(page_html: str, base_url: str) -> List[Dict]:
                     best_w, best_u = cw, cu
             if best_u:
                 add_item(best_u, "Web Image", width=max(best_w, 0))
+                continue
+        src_m = re.search(r'(?:data-src|src)=["\'](https?://[^"\']+)["\']', tag, flags=re.IGNORECASE)
+        if src_m:
+            add_item(src_m.group(1), "Web Image")
     return items
 
 
 def _extract_youtube_items(url: str) -> Dict:
     vid = _extract_youtube_id(url)
     items: List[Dict] = []
+    title = f"YouTube {vid}" if vid else "YouTube Media"
     if vid:
+        try:
+            oembed_url = f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={vid}&format=json"
+            _, body, _ = _fetch_text(oembed_url, timeout=10)
+            data = json.loads(body)
+            if isinstance(data.get("title"), str) and data["title"].strip():
+                title = data["title"].strip()[:100]
+        except Exception:
+            pass
         for name, w, h in (
             ("maxresdefault.jpg", 1280, 720),
             ("sddefault.jpg", 640, 480),
@@ -350,7 +466,7 @@ def _extract_youtube_items(url: str) -> Dict:
             u = f"https://i.ytimg.com/vi/{vid}/{name}"
             if _head_exists(u):
                 items.append({"url": u, "title": f"YouTube Thumbnail ({w}x{h})", "width": w, "height": h, "type": "image"})
-    return {"title": f"YouTube {vid}" if vid else "YouTube Media", "items": items, "audios": [], "videos": [], "notes": None}
+    return {"title": title, "items": items, "audios": [], "videos": [], "notes": None}
 
 
 def _extract_tiktok_items(url: str, cookie_file: Optional[str]) -> Dict:
@@ -358,7 +474,14 @@ def _extract_tiktok_items(url: str, cookie_file: Optional[str]) -> Dict:
     audios: List[Dict] = []
     videos: List[Dict] = []
     title = "TikTok Media"
-    _, body, _ = _fetch_text(url, user_agent=DESKTOP_CHROME_UA, cookie_file=cookie_file, referer="https://www.tiktok.com/")
+    body = ""
+    for ua in (DESKTOP_CHROME_UA, MOBILE_ANDROID_UA):
+        try:
+            _, body, _ = _fetch_text(url, user_agent=ua, cookie_file=cookie_file, referer="https://www.tiktok.com/")
+            if body:
+                break
+        except Exception:
+            continue
     seen_img = set()
 
     def walk_json(obj):
@@ -416,8 +539,13 @@ def _extract_tiktok_items(url: str, cookie_file: Optional[str]) -> Dict:
 
     if not items:
         items.extend(_extract_meta_images(body, url))
+    if not videos:
+        mv, ma = _extract_meta_videos_and_audios(body, url)
+        videos.extend(mv)
+        if not audios:
+            audios.extend(ma)
 
-    return {"title": title, "items": items, "audios": audios, "videos": videos, "notes": None}
+    return {"title": _extract_html_title(body, title) if title == "TikTok Media" else title, "items": items, "audios": audios, "videos": videos, "notes": None}
 
 
 def _dedupe_best_res(items: List[Dict]) -> List[Dict]:
@@ -454,6 +582,7 @@ def _extract_instagram_items(url: str, cookie_file: Optional[str]) -> Dict:
             _, body, _ = _fetch_text(target, user_agent=ua, cookie_file=cookie_file, referer="https://www.instagram.com/")
         except Exception:
             continue
+        title = _extract_html_title(body, title)
         for pat in (
             r'"display_url"\s*:\s*"([^"]+)"',
             r'"url"\s*:\s*"(https?:\\?/\\?/[^"]*cdninstagram\.com[^"]+)"',
@@ -469,6 +598,8 @@ def _extract_instagram_items(url: str, cookie_file: Optional[str]) -> Dict:
             if vu.startswith("http"):
                 videos.append({"url": vu, "title": "Instagram Video", "ext": "mp4"})
         items.extend(_extract_meta_images(body, target))
+        mv, _ = _extract_meta_videos_and_audios(body, target)
+        videos.extend(mv)
         if items or videos:
             break
 
@@ -484,7 +615,7 @@ def _extract_facebook_items(url: str, cookie_file: Optional[str]) -> Dict:
     title = "Facebook Media"
     notes = None
 
-    for ua in (CRAWLER_UA, DESKTOP_CHROME_UA):
+    for ua in (CRAWLER_UA, DESKTOP_CHROME_UA, MOBILE_ANDROID_UA):
         try:
             _, body, final_url = _fetch_text(url, user_agent=ua, cookie_file=cookie_file, referer="https://www.facebook.com/")
         except Exception:
@@ -492,6 +623,7 @@ def _extract_facebook_items(url: str, cookie_file: Optional[str]) -> Dict:
         if "/login/" in final_url.lower() and not items and not videos:
             notes = "AUTH_REQUIRED: This Facebook post requires signing in via Cookie Vault."
 
+        title = _extract_html_title(body, title)
         for pat in (
             r'"(?:photo_image|image)"\s*:\s*\{[^{}]*"uri"\s*:\s*"([^"]+)"',
             r'"(https?:\\?/\\?/scontent[^"]*fbcdn\.net[^"]+)"',
@@ -506,6 +638,7 @@ def _extract_facebook_items(url: str, cookie_file: Optional[str]) -> Dict:
             (r'"browser_native_hd_url"\s*:\s*"([^"]+)"', "HD Video"),
             (r'"playable_url_quality_hd"\s*:\s*"([^"]+)"', "HD Video"),
             (r'"browser_native_sd_url"\s*:\s*"([^"]+)"', "SD Video"),
+            (r'"playable_url"\s*:\s*"([^"]+)"', "SD Video"),
         ):
             for match in re.finditer(vpat, body, flags=re.I):
                 vu = _decode_json_url(match.group(1))
@@ -513,6 +646,8 @@ def _extract_facebook_items(url: str, cookie_file: Optional[str]) -> Dict:
                     videos.append({"url": vu, "title": label, "ext": "mp4"})
 
         items.extend(_extract_meta_images(body, final_url))
+        mv, _ = _extract_meta_videos_and_audios(body, final_url)
+        videos.extend(mv)
         if items or videos:
             notes = None
             break
@@ -537,7 +672,14 @@ def extract_media_items(url: str, cookie_file: Optional[str] = None) -> Dict:
             data = _extract_facebook_items(url, cookie_file)
         else:
             _, body, final_url = _fetch_text(url, cookie_file=cookie_file)
-            data = {"title": "Web Media", "items": _extract_meta_images(body, final_url), "videos": [], "audios": [], "notes": None}
+            videos, audios = _extract_meta_videos_and_audios(body, final_url)
+            data = {
+                "title": _extract_html_title(body, "Web Media"),
+                "items": _extract_meta_images(body, final_url),
+                "videos": videos,
+                "audios": audios,
+                "notes": None,
+            }
         data["ok"] = True
         return data
     except Exception as exc:
@@ -551,7 +693,7 @@ def download_binary_url(
     cookie_file: Optional[str] = None,
     timeout: int = 25,
 ) -> str:
-    """3-profile fallback binary downloader for social CDN images and direct media URLs."""
+    """3-profile fallback binary downloader with verified certifi TLS for social CDN media."""
     clean_url = _decode_json_url(url)
     ok, reason = validate_safe_url(clean_url, resolve_dns=True)
     if not ok:
@@ -562,7 +704,8 @@ def download_binary_url(
     eff_referer = referer or _infer_referer(clean_url)
 
     profiles = [
-        ("BROWSER_WITH_REFERER", DESKTOP_CHROME_UA, "image/*,*/*;q=0.8", eff_referer),
+        ("BROWSER_WITH_REFERER", DESKTOP_CHROME_UA, "*/*", eff_referer),
+        ("MOBILE_WITH_REFERER", MOBILE_ANDROID_UA, "*/*", eff_referer),
         ("DESKTOP_NO_REFERER", DESKTOP_CHROME_UA, "*/*", ""),
     ]
     if any(k in host for k in ("fbcdn", "fbsbx", "instagram", "cdninstagram")):
@@ -575,7 +718,7 @@ def download_binary_url(
 
     for _, ua, accept, ref in profiles:
         try:
-            opener = urllib.request.build_opener(_SafeRedirectHandler(jar))
+            opener = _build_opener(jar)
             headers = {
                 "User-Agent": ua,
                 "Accept": accept,

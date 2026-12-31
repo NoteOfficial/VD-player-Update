@@ -65,6 +65,7 @@ import java.io.RandomAccessFile
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class DownloadManagerEngine(
     private val context: Context,
@@ -747,118 +748,134 @@ class DownloadManagerEngine(
 
         downloadDao.updateStatus(entity.id, "DOWNLOADING", null)
 
-        var lastUiUpdateMs = 0L
-        var lastNotifUpdateMs = 0L
-        var maxDownloaded = 0L
-        var maxTotal = entity.totalBytes.coerceAtLeast(0L)
+        val lastUiUpdateMs = AtomicLong(0L)
+        val lastNotifUpdateMs = AtomicLong(0L)
+        val maxDownloaded = AtomicLong(0L)
+        val maxTotal = AtomicLong(entity.totalBytes.coerceAtLeast(0L))
         val maxRateBytes = if (settings.speedLimitKbps > 0) settings.speedLimitKbps * 1024L else 0L
 
-        val outcome = engine.downloadLocalEngine(
-            spec = spec,
-            finalTargetFile = finalFile,
-            maxRateBytesPerSec = maxRateBytes,
-            cancelFlagFile = cancelFlag,
-            onProgress = { progress ->
-                if (progress.downloadedBytes > maxDownloaded) maxDownloaded = progress.downloadedBytes
-                if (progress.totalBytes > maxTotal) maxTotal = progress.totalBytes
-                val now = System.currentTimeMillis()
-                val shouldUpdate = progress.stage == "MERGING" || (now - lastUiUpdateMs >= 800L)
-                if (shouldUpdate) {
-                    lastUiUpdateMs = now
-                    val dlSnap = maxDownloaded
-                    val totSnap = if (maxTotal > 0L) maxTotal else -1L
-                    scope.launch {
-                        runCatching {
-                            downloadDao.updateProgress(
-                                id = entity.id,
-                                downloaded = dlSnap,
-                                total = totSnap,
-                                speed = progress.speedBytesPerSec,
-                                eta = progress.etaSeconds,
-                                supportsRange = false
-                            )
-                            if (latestSettings.notifyActiveDownloads && (now - lastNotifUpdateMs >= 1800L)) {
-                                lastNotifUpdateMs = now
-                                notificationHelper.notifyDownloadProgress(
-                                    entity.copy(
-                                        status = "DOWNLOADING",
-                                        downloadedBytes = dlSnap,
-                                        totalBytes = totSnap,
-                                        speedBytesPerSec = progress.speedBytesPerSec,
-                                        etaSeconds = progress.etaSeconds,
-                                        supportsRange = false
-                                    )
+        try {
+            val outcome = engine.downloadLocalEngine(
+                spec = spec,
+                finalTargetFile = finalFile,
+                maxRateBytesPerSec = maxRateBytes,
+                cancelFlagFile = cancelFlag,
+                onProgress = { progress ->
+                    val dlSnap = maxDownloaded.accumulateAndGet(progress.downloadedBytes) { prev, next ->
+                        if (next > prev) next else prev
+                    }
+                    val rawTot = maxTotal.accumulateAndGet(progress.totalBytes) { prev, next ->
+                        if (next > prev) next else prev
+                    }
+                    val now = System.currentTimeMillis()
+                    val prevUi = lastUiUpdateMs.get()
+                    val shouldUpdate = progress.stage == "MERGING" || (now - prevUi >= 800L)
+                    if (shouldUpdate && (progress.stage == "MERGING" || lastUiUpdateMs.compareAndSet(prevUi, now))) {
+                        if (progress.stage == "MERGING") lastUiUpdateMs.set(now)
+                        val totSnap = if (rawTot > 0L) rawTot else -1L
+                        scope.launch {
+                            runCatching {
+                                downloadDao.updateProgress(
+                                    id = entity.id,
+                                    downloaded = dlSnap,
+                                    total = totSnap,
+                                    speed = progress.speedBytesPerSec,
+                                    eta = progress.etaSeconds,
+                                    supportsRange = false
                                 )
+                                val prevNotif = lastNotifUpdateMs.get()
+                                if (latestSettings.notifyActiveDownloads &&
+                                    (now - prevNotif >= 1800L) &&
+                                    lastNotifUpdateMs.compareAndSet(prevNotif, now)
+                                ) {
+                                    notificationHelper.notifyDownloadProgress(
+                                        entity.copy(
+                                            status = "DOWNLOADING",
+                                            downloadedBytes = dlSnap,
+                                            totalBytes = totSnap,
+                                            speedBytesPerSec = progress.speedBytesPerSec,
+                                            etaSeconds = progress.etaSeconds,
+                                            supportsRange = false
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
-        )
-
-        val currentEntity = downloadDao.getById(entity.id)
-        if (currentEntity == null || currentEntity.status in setOf("PAUSED", "CANCELLED")) {
-            runCatching { if (finalFile.exists() && currentEntity?.status == "CANCELLED") finalFile.delete() }
-            return
-        }
-
-        if (!outcome.ok || !finalFile.exists() || finalFile.length() == 0L) {
-            val codePrefix = outcome.errorCode?.takeIf { it.isNotBlank() }?.let { "[$it] " }.orEmpty()
-            val msg = LogSanitizer.sanitize(codePrefix + (outcome.errorMessage ?: "Built-in engine download failed."))
-            failDownload(entity, msg)
-            return
-        }
-
-        val sha256 = if (latestSettings.verifySha256AfterDownload) {
-            FormatUtils.computeFileHash(finalFile, "SHA-256")
-        } else null
-        val finalSize = finalFile.length()
-        val updatedEntity = entity.copy(
-            status = "COMPLETED",
-            downloadedBytes = finalSize,
-            totalBytes = finalSize,
-            speedBytesPerSec = 0L,
-            etaSeconds = 0L,
-            supportsRange = false,
-            sha256Hash = sha256,
-            errorMessage = null,
-            updatedAt = System.currentTimeMillis()
-        )
-        downloadDao.update(updatedEntity)
-        downloadDao.removeFromQueue(entity.id)
-        runCatching {
-            downloadDao.insertHistory(
-                DownloadHistoryEntity(
-                    downloadId = entity.id,
-                    url = updatedEntity.url,
-                    title = updatedEntity.title,
-                    fileName = updatedEntity.fileName,
-                    fileSize = finalSize,
-                    mimeType = updatedEntity.mimeType,
-                    platform = updatedEntity.platform,
-                    status = "COMPLETED"
-                )
             )
-        }
-        val exportedEntity = runCatching {
-            registerCompletedMedia(updatedEntity, finalFile)
-        }.getOrDefault(updatedEntity)
-        runCatching {
-            if (latestSettings.notifyCompletedDownloads) {
-                notificationHelper.notifyDownloadCompleted(exportedEntity)
-            } else {
-                notificationHelper.cancelProgressNotification(entity.id)
+
+            val currentEntity = downloadDao.getById(entity.id)
+            if (currentEntity == null || currentEntity.status in setOf("PAUSED", "CANCELLED")) {
+                runCatching { if (finalFile.exists() && currentEntity?.status == "CANCELLED") finalFile.delete() }
+                return
             }
-        }
-        runCatching {
-            systemDao.insertNotification(
-                AppNotificationEntity(
-                    category = "DOWNLOAD",
-                    title = "Download Completed",
-                    message = "${exportedEntity.fileName} (${FormatUtils.formatBytes(finalSize)})",
-                    actionTarget = "home"
-                )
+
+            if (!outcome.ok || !finalFile.exists() || finalFile.length() == 0L) {
+                val codePrefix = outcome.errorCode?.takeIf { it.isNotBlank() }?.let { "[$it] " }.orEmpty()
+                val msg = LogSanitizer.sanitize(codePrefix + (outcome.errorMessage ?: "Built-in engine download failed."))
+                failDownload(entity, msg)
+                return
+            }
+
+            val sha256 = if (latestSettings.verifySha256AfterDownload) {
+                FormatUtils.computeFileHash(finalFile, "SHA-256")
+            } else null
+            val finalSize = finalFile.length()
+            val updatedEntity = entity.copy(
+                status = "COMPLETED",
+                downloadedBytes = finalSize,
+                totalBytes = finalSize,
+                speedBytesPerSec = 0L,
+                etaSeconds = 0L,
+                supportsRange = false,
+                sha256Hash = sha256,
+                errorMessage = null,
+                updatedAt = System.currentTimeMillis()
             )
+            downloadDao.update(updatedEntity)
+            downloadDao.removeFromQueue(entity.id)
+            runCatching {
+                downloadDao.insertHistory(
+                    DownloadHistoryEntity(
+                        downloadId = entity.id,
+                        url = updatedEntity.url,
+                        title = updatedEntity.title,
+                        fileName = updatedEntity.fileName,
+                        fileSize = finalSize,
+                        mimeType = updatedEntity.mimeType,
+                        platform = updatedEntity.platform,
+                        status = "COMPLETED"
+                    )
+                )
+            }
+            val exportedEntity = runCatching {
+                registerCompletedMedia(updatedEntity, finalFile)
+            }.getOrDefault(updatedEntity)
+            runCatching {
+                if (latestSettings.notifyCompletedDownloads) {
+                    notificationHelper.notifyDownloadCompleted(exportedEntity)
+                } else {
+                    notificationHelper.cancelProgressNotification(entity.id)
+                }
+            }
+            runCatching {
+                systemDao.insertNotification(
+                    AppNotificationEntity(
+                        category = "DOWNLOAD",
+                        title = "Download Completed",
+                        message = "${exportedEntity.fileName} (${FormatUtils.formatBytes(finalSize)})",
+                        actionTarget = "home"
+                    )
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            val current = downloadDao.getById(entity.id)
+            if (current != null && current.status !in setOf("PAUSED", "CANCELLED", "COMPLETED", "FAILED")) {
+                failDownload(entity, LogSanitizer.sanitize(t.localizedMessage ?: "Built-in engine error (${t.javaClass.simpleName})"))
+            }
         }
     }
 

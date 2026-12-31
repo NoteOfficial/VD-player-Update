@@ -16,6 +16,8 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class CookieVault(private val context: Context) {
 
+    private val vaultLock = Any()
+
     private val vaultDir: File by lazy {
         File(context.noBackupFilesDir, "cookie_vault").apply { if (!exists()) mkdirs() }
     }
@@ -51,22 +53,28 @@ class CookieVault(private val context: Context) {
         return gen.generateKey()
     }
 
-    private fun encryptAndStore(plaintext: String) {
-        val cipher = Cipher.getInstance(AES_GCM_TRANSFORM)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val iv = cipher.iv
-        val ct = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
-        val out = ByteArray(1 + iv.size + ct.size)
-        out[0] = iv.size.toByte()
-        System.arraycopy(iv, 0, out, 1, iv.size)
-        System.arraycopy(ct, 0, out, 1 + iv.size, ct.size)
-        encryptedFile.writeBytes(out)
-        applyOwnerOnlyPermissions(encryptedFile)
+    private fun encryptAndStore(plaintext: String): Boolean {
+        return try {
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORM)
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            val iv = cipher.iv
+            val ct = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+            val out = ByteArray(1 + iv.size + ct.size)
+            out[0] = iv.size.toByte()
+            System.arraycopy(iv, 0, out, 1, iv.size)
+            System.arraycopy(ct, 0, out, 1 + iv.size, ct.size)
+            vaultDir.mkdirs()
+            encryptedFile.writeBytes(out)
+            applyOwnerOnlyPermissions(encryptedFile)
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun readDecrypted(): String {
         if (!encryptedFile.exists() || encryptedFile.length() < 14L) return ""
-        return runCatching {
+        return try {
             val raw = encryptedFile.readBytes()
             val ivLen = raw[0].toInt() and 0xFF
             if (ivLen <= 0 || raw.size <= 1 + ivLen) return ""
@@ -75,19 +83,23 @@ class CookieVault(private val context: Context) {
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORM)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
             String(cipher.doFinal(ct), Charsets.UTF_8)
-        }.getOrDefault("")
+        } catch (_: Throwable) {
+            ""
+        }
     }
 
-    fun getCookies(): List<ParsedCookie> {
+    fun getCookies(): List<ParsedCookie> = synchronized(vaultLock) {
         val raw = readDecrypted()
-        return if (raw.isBlank()) emptyList() else CookieFormatter.parseAndNormalize(raw)
+        if (raw.isBlank()) emptyList() else CookieFormatter.parseAndNormalize(raw)
     }
 
-    fun mergeFromRaw(rawInput: String, defaultDomain: String = ""): CookieHealthReport {
+    fun mergeFromRaw(rawInput: String, defaultDomain: String = ""): CookieHealthReport = synchronized(vaultLock) {
         val incoming = CookieFormatter.parseAndNormalize(rawInput, defaultDomain)
-        val merged = CookieFormatter.mergeCookies(getCookies(), incoming)
+        val existingRaw = readDecrypted()
+        val existing = if (existingRaw.isBlank()) emptyList() else CookieFormatter.parseAndNormalize(existingRaw)
+        val merged = CookieFormatter.mergeCookies(existing, incoming)
         encryptAndStore(CookieFormatter.toNetscapeString(merged))
-        return CookieFormatter.buildHealthReport(merged)
+        CookieFormatter.buildHealthReport(merged)
     }
 
     fun getHealthReport(): CookieHealthReport = CookieFormatter.buildHealthReport(getCookies())
@@ -102,11 +114,19 @@ class CookieVault(private val context: Context) {
     fun <T> withTempCookieFile(block: (File?) -> T): T {
         val cookies = getCookies()
         if (cookies.isEmpty()) return block(null)
-        val tmp = File(tempDir, "c_${System.nanoTime()}.txt")
-        return try {
+        val tmp: File = synchronized(vaultLock) {
             tempDir.mkdirs()
-            tmp.writeText(CookieFormatter.toNetscapeString(cookies), Charsets.UTF_8)
-            applyOwnerOnlyPermissions(tmp)
+            val f = File(tempDir, "c_${System.nanoTime()}.txt")
+            try {
+                f.writeText(CookieFormatter.toNetscapeString(cookies), Charsets.UTF_8)
+                applyOwnerOnlyPermissions(f)
+            } catch (_: Throwable) {
+                runCatching { f.delete() }
+                return block(null)
+            }
+            f
+        }
+        return try {
             block(tmp)
         } finally {
             runCatching {
@@ -118,7 +138,7 @@ class CookieVault(private val context: Context) {
         }
     }
 
-    fun clear() {
+    fun clear() = synchronized(vaultLock) {
         runCatching {
             if (encryptedFile.exists()) encryptedFile.delete()
         }

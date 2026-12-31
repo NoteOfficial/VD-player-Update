@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import time
 import urllib.parse
 from typing import Any, Dict, List, Optional
@@ -18,10 +19,14 @@ try:
 
     _ca = certifi.where()
     if _ca and os.path.isfile(_ca):
-        os.environ.setdefault("SSL_CERT_FILE", _ca)
-        os.environ.setdefault("REQUESTS_CA_BUNDLE", _ca)
+        os.environ["SSL_CERT_FILE"] = _ca
+        os.environ["REQUESTS_CA_BUNDLE"] = _ca
+        os.environ["CURL_CA_BUNDLE"] = _ca
 except Exception:
     pass
+
+# Ensure yt-dlp never attempts writing to read-only '/' on Android
+os.environ.setdefault("XDG_CACHE_HOME", tempfile.gettempdir())
 
 try:
     import yt_dlp
@@ -31,7 +36,12 @@ except Exception:  # pragma: no cover - allows pure unit tests without yt-dlp in
 import media_images
 
 DESKTOP_USER_AGENT = media_images.DESKTOP_CHROME_UA
-PROGRESSIVE_FALLBACK_SELECTOR = "best[ext=mp4][vcodec!=none][acodec!=none]/best[ext=mp4]/best"
+PROGRESSIVE_FALLBACK_SELECTOR = (
+    "best[ext=mp4][vcodec!=none][acodec!=none][protocol^=http]/"
+    "best[vcodec!=none][acodec!=none][protocol^=http]/"
+    "best[ext=mp4][vcodec!=none][acodec!=none]/"
+    "best[ext=mp4]/best"
+)
 
 _SENSITIVE_QUERY_KEYS = ("token", "sig", "signature", "key", "api_key", "expires", "e", "oh", "oe")
 
@@ -81,15 +91,11 @@ def mask_sensitive(text: str) -> str:
         s,
     )
     s = re.sub(r'("value"\s*:\s*")[^"]*(")', r"\1***\2", s, flags=re.I)
-
-    def _redact_query(m: re.Match) -> str:
-        key = m.group(1)
-        if key.lower() in _SENSITIVE_QUERY_KEYS:
-            return f"{key}=***"
-        return m.group(0)
-
-    s = re.sub(r"([?&]([A-Za-z0-9_]+)=)([^&#\s]+)", lambda m: f"{m.group(1)}***" if m.group(2).lower() in _SENSITIVE_QUERY_KEYS else m.group(0), s)
-    # Redact Netscape 7-column lines
+    s = re.sub(
+        r"([?&]([A-Za-z0-9_]+)=)([^&#\s]+)",
+        lambda m: f"{m.group(1)}***" if m.group(2).lower() in _SENSITIVE_QUERY_KEYS else m.group(0),
+        s,
+    )
     masked_lines = []
     for line in s.splitlines():
         parts = line.split("\t")
@@ -133,7 +139,7 @@ def _best_thumbnail(info: Dict[str, Any]) -> str:
         u = t.get("url")
         if not isinstance(u, str) or not u.startswith(("https://", "http://")):
             continue
-        score = (int(t.get("width") or 0) * int(t.get("height") or 0))
+        score = int(t.get("width") or 0) * int(t.get("height") or 0)
         if u.startswith("https://"):
             score += 1_000_000_000
         if score > best_score:
@@ -171,6 +177,9 @@ def _build_format_list(info: Dict[str, Any]) -> List[Dict[str, Any]]:
         abr = int(f.get("abr") or 0)
         size = int(f.get("filesize") or f.get("filesize_approx") or -1)
         direct_url = str(f.get("url") or "")
+        # Prefer non-HLS direct URLs for direct fallback
+        if "m3u8" in proto or ".m3u8" in direct_url.lower():
+            direct_url = ""
 
         if has_v and has_a:
             tier = 1 if ext == "mp4" else 2
@@ -202,7 +211,7 @@ def _build_format_list(info: Dict[str, Any]) -> List[Dict[str, Any]]:
             continue
         seen.add(dedupe_key)
 
-        label = f"{quality} • {tag}" if quality != "Audio" else f"{quality}"
+        label = f"{quality} • {tag}" if quality != "Audio" else quality
         out.append({
             "id": fid,
             "label": label,
@@ -218,8 +227,11 @@ def _build_format_list(info: Dict[str, Any]) -> List[Dict[str, Any]]:
         })
 
     out.sort(key=_sort_key_for_format)
-    # Guarantee a progressive MP4 fallback option
     if not any(not x["requiresMerge"] and x["mimeType"].startswith("video/") for x in out):
+        fallback_direct = ""
+        raw_url = str(info.get("url") or "")
+        if raw_url.startswith(("https://", "http://")) and ".m3u8" not in raw_url.lower():
+            fallback_direct = raw_url
         out.insert(
             0,
             {
@@ -230,7 +242,7 @@ def _build_format_list(info: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "mimeType": "video/mp4",
                 "estimatedBytes": -1,
                 "requiresMerge": False,
-                "directUrl": "",
+                "directUrl": fallback_direct,
                 "height": 0,
                 "tbr": 0.0,
                 "_tier": 1,
@@ -241,21 +253,51 @@ def _build_format_list(info: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
-def _base_ydl_opts(cookie_file: Optional[str] = None) -> Dict[str, Any]:
+def _base_ydl_opts(
+    cookie_file: Optional[str] = None,
+    use_android_youtube_client: bool = False,
+) -> Dict[str, Any]:
     opts: Dict[str, Any] = {
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "no_color": True,
+        "cachedir": False,
+        "nocheckcertificate": False,
         "socket_timeout": 25,
         "retries": 4,
+        "extractor_retries": 3,
+        "fragment_retries": 3,
+        "file_access_retries": 3,
         "http_headers": {
             "User-Agent": DESKTOP_USER_AGENT,
             "Accept-Language": "en-US,en;q=0.9",
         },
     }
+    if use_android_youtube_client:
+        opts["extractor_args"] = {"youtube": {"player_client": ["android", "web", "ios"]}}
     if cookie_file and os.path.isfile(cookie_file):
         opts["cookiefile"] = cookie_file
     return opts
+
+
+def _extract_with_ydl(url: str, cookie_file: Optional[str]) -> Dict[str, Any]:
+    is_yt = bool(media_images._extract_youtube_id(url))
+    attempts = [is_yt, False] if is_yt else [False]
+    last_exc: Optional[Exception] = None
+    for use_yt_client in attempts:
+        try:
+            opts = _base_ydl_opts(cookie_file, use_android_youtube_client=use_yt_client)
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+            if info:
+                return info
+        except Exception as exc:
+            last_exc = exc
+            continue
+    if last_exc is not None:
+        raise last_exc
+    return {}
 
 
 def fetch_info(url: str, cookie_file: Optional[str] = None) -> str:
@@ -268,9 +310,7 @@ def fetch_info(url: str, cookie_file: Optional[str] = None) -> str:
         return _fallback_media_images(url, cookie_file, "ENGINE_OUTDATED", "yt-dlp runtime unavailable")
 
     try:
-        opts = _base_ydl_opts(cookie_file)
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = _extract_with_ydl(url, cookie_file)
         if not info:
             return _fallback_media_images(url, cookie_file, "FORMAT_UNAVAILABLE", "No media found")
         if info.get("entries"):
@@ -303,9 +343,9 @@ def fetch_info(url: str, cookie_file: Optional[str] = None) -> str:
     except Exception as exc:
         safe_err = mask_sensitive(str(exc))
         code = classify_error(safe_err)
-        if code in ("FORMAT_UNAVAILABLE", "AUTH_REQUIRED", "ENGINE_OUTDATED"):
-            return _fallback_media_images(url, cookie_file, code, safe_err)
-        return json.dumps({"ok": False, "errorCode": code, "error": safe_err})
+        if code in ("INVALID_URL", "DRM_PROTECTED"):
+            return json.dumps({"ok": False, "errorCode": code, "error": safe_err})
+        return _fallback_media_images(url, cookie_file, code, safe_err)
 
 
 def _fallback_media_images(url: str, cookie_file: Optional[str], err_code: str, err_msg: str) -> str:
@@ -379,6 +419,35 @@ def _emit(callback: Any, payload: Dict[str, Any]) -> None:
         pass
 
 
+def _resolve_downloaded_path(ydl: Any, info: Dict[str, Any], out_dir: str, prefix: str) -> str:
+    try:
+        req_dl = info.get("requested_downloads") or []
+        if req_dl and isinstance(req_dl[0], dict):
+            fp = req_dl[0].get("filepath")
+            if fp and os.path.isfile(fp):
+                return fp
+    except Exception:
+        pass
+    try:
+        prep = ydl.prepare_filename(info)
+        if prep and os.path.isfile(prep):
+            return prep
+    except Exception:
+        pass
+    try:
+        candidates = [
+            os.path.join(out_dir, f)
+            for f in os.listdir(out_dir)
+            if f.startswith(prefix) and not f.endswith(".part") and os.path.isfile(os.path.join(out_dir, f))
+        ]
+        if candidates:
+            candidates.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+            return candidates[0]
+    except Exception:
+        pass
+    return ""
+
+
 def download_media(
     url: str,
     out_dir: str,
@@ -400,8 +469,7 @@ def download_media(
         target = format_id.split("::", 1)[1]
         ext = "jpg" if format_id.startswith("img::") else "mp4"
         dest = os.path.join(out_dir, f"media_{int(time.time() * 1000)}.{ext}")
-        raw = media_images.download_binary_url(target, dest, cookie_file=cookie_file)
-        return raw
+        return media_images.download_binary_url(target, dest, cookie_file=cookie_file)
 
     if yt_dlp is None:
         return json.dumps({"ok": False, "errorCode": "ENGINE_OUTDATED", "error": "yt-dlp runtime unavailable"})
@@ -409,6 +477,7 @@ def download_media(
     last_emit = [0.0]
     last_downloaded = [0]
     last_total = [0]
+    is_yt = bool(media_images._extract_youtube_id(url))
 
     def check_cancelled():
         if cancel_flag_path and os.path.exists(cancel_flag_path):
@@ -416,7 +485,7 @@ def download_media(
 
     def hook(d: Dict[str, Any]):
         check_cancelled()
-        status = d.get("status")
+        status = str(d.get("status") or "downloading")
         dl = int(d.get("downloaded_bytes") or 0)
         tot = int(d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
         if dl > last_downloaded[0]:
@@ -438,8 +507,9 @@ def download_media(
             },
         )
 
-    def run_single(selector: str, out_tmpl: str) -> str:
-        opts = _base_ydl_opts(cookie_file)
+    def run_single(selector: str, prefix: str) -> str:
+        out_tmpl = os.path.join(out_dir, f"{prefix}.%(ext)s")
+        opts = _base_ydl_opts(cookie_file, use_android_youtube_client=is_yt)
         opts["format"] = selector
         opts["outtmpl"] = out_tmpl
         opts["progress_hooks"] = [hook]
@@ -449,18 +519,20 @@ def download_media(
             opts["ffmpeg_location"] = ffmpeg_location
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
-            return ydl.prepare_filename(info)
+            if info and info.get("entries"):
+                info = next((e for e in info["entries"] if e), info)
+            return _resolve_downloaded_path(ydl, info or {}, out_dir, prefix)
+
+    ts = int(time.time() * 1000)
 
     # Without FFmpeg on Android: split H.264/HEVC video + M4A audio so MediaMuxerProcessor remuxes natively
     if requires_merge and not ffmpeg_location:
         v_path = ""
         a_path = ""
         try:
-            v_tmpl = os.path.join(out_dir, f"mux_v_{int(time.time() * 1000)}.%(ext)s")
-            a_tmpl = os.path.join(out_dir, f"mux_a_{int(time.time() * 1000)}.%(ext)s")
-            v_path = run_single(f"{format_id}[ext=mp4]/{format_id}", v_tmpl)
-            a_path = run_single("bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]", a_tmpl)
-            if os.path.isfile(v_path) and os.path.isfile(a_path):
+            v_path = run_single(f"{format_id}[ext=mp4]/{format_id}", f"mux_v_{ts}")
+            a_path = run_single("bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]", f"mux_a_{ts}")
+            if v_path and a_path and os.path.isfile(v_path) and os.path.isfile(a_path):
                 _emit(
                     callback,
                     {
@@ -488,12 +560,10 @@ def download_media(
                         os.remove(p)
                     except OSError:
                         pass
-            # Automatic fallback to progressive MP4 below
 
-    out_tmpl = os.path.join(out_dir, "%(title).100s.%(ext)s")
     try:
-        path = run_single(format_id or PROGRESSIVE_FALLBACK_SELECTOR, out_tmpl)
-        if os.path.isfile(path):
+        path = run_single(format_id or PROGRESSIVE_FALLBACK_SELECTOR, f"vd_{ts}")
+        if path and os.path.isfile(path):
             final_size = os.path.getsize(path)
             return json.dumps({
                 "ok": True,
@@ -507,10 +577,9 @@ def download_media(
         if "CANCELLED" in str(exc):
             return json.dumps({"ok": False, "errorCode": "CANCELLED", "error": "Cancelled by user"})
         first_err = mask_sensitive(str(exc))
-        # Automatic progressive MP4 fallback on single-format failure
         try:
-            path = run_single(PROGRESSIVE_FALLBACK_SELECTOR, out_tmpl)
-            if os.path.isfile(path):
+            path = run_single(PROGRESSIVE_FALLBACK_SELECTOR, f"vd_fb_{ts}")
+            if path and os.path.isfile(path):
                 final_size = os.path.getsize(path)
                 return json.dumps({
                     "ok": True,

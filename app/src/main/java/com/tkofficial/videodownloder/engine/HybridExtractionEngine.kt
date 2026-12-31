@@ -1,11 +1,11 @@
 package com.tkofficial.videodownloder.engine
 
 import android.content.Context
+import androidx.annotation.Keep
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import com.tkofficial.videodownloder.models.AnalyzedMedia
-import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.models.MediaFormatOption
 import com.tkofficial.videodownloder.utilities.FormatUtils
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +15,9 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 data class LocalDownloadProgress(
     val stage: String,
@@ -34,21 +36,38 @@ data class LocalDownloadOutcome(
 )
 
 /**
- * Bridge between Kotlin and the embedded Chaquopy Python 3.11 + yt-dlp + certifi engine.
- * Also exposes shared CDN Referer/User-Agent helpers and redirect-safe Cookie injection.
+ * Retained explicitly so R8/ProGuard never strips or renames the Chaquopy callback method
+ * invoked from Python during download progress updates.
+ */
+@Keep
+class LocalProgressBridge(
+    private val onEmit: (String) -> Unit
+) {
+    @Keep
+    @Suppress("unused")
+    fun emit(jsonStr: String) {
+        runCatching { onEmit(jsonStr) }
+    }
+}
+
+/**
+ * Bridge between Kotlin and the embedded Chaquopy Python 3.11 + yt-dlp + certifi engine,
+ * with automatic pure-Kotlin [KotlinDirectExtractor] and multi-profile OkHttp CDN fallbacks.
  */
 class HybridExtractionEngine(
     private val context: Context,
     private val okHttpClient: OkHttpClient,
     val cookieVault: CookieVault
 ) {
+    private val appContext: Context = context.applicationContext ?: context
     private val startLock = Any()
+    private val kotlinDirectExtractor = KotlinDirectExtractor(okHttpClient, cookieVault)
 
     @Volatile
-    private var maxDownloadedSeen: Long = 0L
+    private var pythonInitFailedAtMs: Long = 0L
 
     @Volatile
-    private var maxTotalSeen: Long = 0L
+    private var pythonInitError: String? = null
 
     fun isPythonRuntimeAvailable(): Boolean = runCatching {
         ensurePythonStarted()
@@ -59,31 +78,79 @@ class HybridExtractionEngine(
         if (!Python.isStarted()) {
             synchronized(startLock) {
                 if (!Python.isStarted()) {
-                    Python.start(AndroidPlatform(context))
+                    val now = System.currentTimeMillis()
+                    val lastFail = pythonInitFailedAtMs
+                    if (lastFail > 0L && now - lastFail < PYTHON_RETRY_COOLDOWN_MS) {
+                        throw IllegalStateException(pythonInitError ?: "Built-in Python runtime unavailable")
+                    }
+                    try {
+                        Python.start(AndroidPlatform(appContext))
+                        pythonInitFailedAtMs = 0L
+                        pythonInitError = null
+                    } catch (t: Throwable) {
+                        pythonInitFailedAtMs = now
+                        pythonInitError = LogSanitizer.sanitize(t.localizedMessage ?: t.javaClass.simpleName)
+                        throw t
+                    }
                 }
             }
         }
         return Python.getInstance()
     }
 
-    private fun unescapeUrl(raw: String): String =
-        raw.replace("&amp;", "&").replace("\\/", "/").trim()
+    private fun unescapeUrl(raw: String): String = KotlinDirectExtractor.decodeJsonUrl(raw)
 
     suspend fun analyze(url: String): Result<AnalyzedMedia> = withContext(Dispatchers.IO) {
-        if (!FormatUtils.isValidDownloadUrl(url, allowHttp = false)) {
-            return@withContext Result.failure(IllegalArgumentException("INVALID_URL: Enter a valid https:// URL."))
+        val trimmed = url.trim()
+        val (safe, reason) = KotlinDirectExtractor.validatePublicHttpsUrl(trimmed, resolveDns = true)
+        if (!safe) {
+            return@withContext Result.failure(IllegalArgumentException("INVALID_URL: $reason"))
         }
-        runCatching {
+
+        var pythonFailure: Throwable? = null
+        val pythonResult: AnalyzedMedia? = try {
             val py = ensurePythonStarted()
             val module = py.getModule("downloader")
             val jsonStr = cookieVault.withTempCookieFile { cookieFile ->
-                module.callAttr("fetch_info", url, cookieFile?.absolutePath)?.toString().orEmpty()
+                module.callAttr("fetch_info", trimmed, cookieFile?.absolutePath)?.toString().orEmpty()
             }
             if (jsonStr.isBlank()) {
-                error("ENGINE_OUTDATED: Empty response from built-in engine.")
+                pythonFailure = IllegalStateException("ENGINE_OUTDATED: Empty response from built-in engine.")
+                null
+            } else {
+                val parsed = parseFetchInfoJson(trimmed, jsonStr)
+                if (parsed.isSuccess) {
+                    parsed.getOrNull()
+                } else {
+                    pythonFailure = parsed.exceptionOrNull()
+                    null
+                }
             }
-            parseFetchInfoJson(url, jsonStr).getOrThrow()
+        } catch (t: Throwable) {
+            pythonFailure = t
+            null
         }
+
+        if (pythonResult != null && pythonResult.options.isNotEmpty()) {
+            return@withContext Result.success(pythonResult)
+        }
+
+        val pyErrMsg = pythonFailure?.localizedMessage.orEmpty()
+        if (pyErrMsg.startsWith("INVALID_URL:") || pyErrMsg.startsWith("DRM_PROTECTED:")) {
+            return@withContext Result.failure(
+                pythonFailure ?: IllegalStateException("FORMAT_UNAVAILABLE: Media cannot be extracted.")
+            )
+        }
+
+        // Automatic pure-Kotlin fallback (handles direct media, YouTube oEmbed/thumbs, OG/HTML5/social JSON)
+        val fallbackResult = kotlinDirectExtractor.extract(trimmed)
+        if (fallbackResult.isSuccess) {
+            return@withContext fallbackResult
+        }
+
+        val bestError = pythonFailure ?: fallbackResult.exceptionOrNull()
+            ?: IllegalStateException("FORMAT_UNAVAILABLE: Unable to extract media from this URL.")
+        Result.failure(bestError)
     }
 
     fun parseFetchInfoJson(sourceUrl: String, rawJson: String): Result<AnalyzedMedia> = runCatching {
@@ -155,7 +222,8 @@ class HybridExtractionEngine(
 
     /**
      * Downloads media via the built-in Chaquopy yt-dlp engine, remuxes split H.264/HEVC+AAC
-     * tracks natively via Android [MediaMuxerProcessor], and cleans up temporary staging files.
+     * tracks natively via Android [MediaMuxerProcessor], falls back to OkHttp CDN profiles
+     * if Python fails and a direct stream URL exists, and cleans up temporary staging files.
      */
     suspend fun downloadLocalEngine(
         spec: LocalEngineFormatSpec,
@@ -164,9 +232,9 @@ class HybridExtractionEngine(
         cancelFlagFile: File,
         onProgress: (LocalDownloadProgress) -> Unit
     ): LocalDownloadOutcome = withContext(Dispatchers.IO) {
-        maxDownloadedSeen = 0L
-        maxTotalSeen = 0L
-        val stagingDir = StoragePreflight.getStagingDir(context)
+        val maxDownloadedSeen = AtomicLong(0L)
+        val maxTotalSeen = AtomicLong(0L)
+        val stagingDir = StoragePreflight.getStagingDir(appContext)
         if (!StoragePreflight.hasEnoughSpace(stagingDir, 0L)) {
             return@withContext LocalDownloadOutcome(
                 ok = false,
@@ -175,36 +243,76 @@ class HybridExtractionEngine(
             )
         }
 
-        // Direct image/binary URLs try multi-profile OkHttp first, then Python fallback
+        // Direct image/binary URLs: try redirect-safe multi-profile OkHttp first, then Python download_image_fallback
         if (spec.formatId.startsWith("img::") || spec.formatId.startsWith("direct_url::")) {
             val targetUrl = spec.directUrl ?: spec.formatId.substringAfter("::")
-            val okHttpRes = downloadWithCdnProfiles(targetUrl, finalTargetFile)
-            if (okHttpRes.ok) return@withContext okHttpRes
-        }
+            val okHttpRes = downloadWithCdnProfiles(
+                rawUrl = targetUrl,
+                destFile = finalTargetFile,
+                cancelFlagFile = cancelFlagFile,
+                onProgress = onProgress
+            )
+            if (okHttpRes.ok || cancelFlagFile.exists()) return@withContext okHttpRes
 
-        val bridge = object {
-            @Suppress("unused")
-            fun emit(jsonStr: String) {
-                runCatching {
-                    val o = JSONObject(jsonStr)
-                    val dl = o.optLong("downloadedBytes", 0L)
-                    val tot = o.optLong("totalBytes", 0L)
-                    if (dl > maxDownloadedSeen) maxDownloadedSeen = dl
-                    if (tot > maxTotalSeen) maxTotalSeen = tot
-                    onProgress(
-                        LocalDownloadProgress(
-                            stage = o.optString("stage", "DOWNLOADING"),
-                            downloadedBytes = maxDownloadedSeen,
-                            totalBytes = maxTotalSeen,
-                            speedBytesPerSec = o.optLong("speedBytesPerSec", 0L),
-                            etaSeconds = o.optLong("etaSeconds", -1L)
-                        )
-                    )
+            val pyFallback = try {
+                val py = ensurePythonStarted()
+                val module = py.getModule("downloader")
+                val referer = inferCdnReferer(targetUrl)
+                val resJson = cookieVault.withTempCookieFile { cookieFile ->
+                    module.callAttr(
+                        "download_image_fallback",
+                        targetUrl,
+                        finalTargetFile.absolutePath,
+                        referer,
+                        cookieFile?.absolutePath
+                    )?.toString().orEmpty()
                 }
+                if (resJson.isBlank()) {
+                    null
+                } else {
+                    val obj = JSONObject(resJson)
+                    if (obj.optBoolean("ok", false) && finalTargetFile.exists() && finalTargetFile.length() > 0L) {
+                        LocalDownloadOutcome(
+                            ok = true,
+                            filePath = finalTargetFile.absolutePath,
+                            bytesWritten = finalTargetFile.length()
+                        )
+                    } else {
+                        LocalDownloadOutcome(
+                            ok = false,
+                            errorCode = "FORMAT_UNAVAILABLE",
+                            errorMessage = LogSanitizer.sanitize(obj.optString("error", okHttpRes.errorMessage ?: "Download failed"))
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                LocalDownloadOutcome(
+                    ok = false,
+                    errorCode = "FORMAT_UNAVAILABLE",
+                    errorMessage = LogSanitizer.sanitize(t.localizedMessage ?: okHttpRes.errorMessage ?: "Download failed")
+                )
             }
+            return@withContext pyFallback ?: okHttpRes
         }
 
-        runCatching {
+        val bridge = LocalProgressBridge { jsonStr ->
+            val o = JSONObject(jsonStr)
+            val dl = o.optLong("downloadedBytes", 0L)
+            val tot = o.optLong("totalBytes", 0L)
+            val curDl = maxDownloadedSeen.accumulateAndGet(dl) { prev, next -> if (next > prev) next else prev }
+            val curTot = maxTotalSeen.accumulateAndGet(tot) { prev, next -> if (next > prev) next else prev }
+            onProgress(
+                LocalDownloadProgress(
+                    stage = o.optString("stage", "DOWNLOADING"),
+                    downloadedBytes = curDl,
+                    totalBytes = curTot,
+                    speedBytesPerSec = o.optLong("speedBytesPerSec", 0L),
+                    etaSeconds = o.optLong("etaSeconds", -1L)
+                )
+            )
+        }
+
+        val pyOutcome = try {
             val py = ensurePythonStarted()
             val module = py.getModule("downloader")
             val pyBridge: PyObject = PyObject.fromJava(bridge)
@@ -222,88 +330,121 @@ class HybridExtractionEngine(
                     null
                 )?.toString().orEmpty()
             }
-            val obj = JSONObject(resultJson)
-            if (!obj.optBoolean("ok", false)) {
-                return@withContext LocalDownloadOutcome(
+            if (resultJson.isBlank()) {
+                LocalDownloadOutcome(
                     ok = false,
-                    errorCode = obj.optString("errorCode", "FORMAT_UNAVAILABLE"),
-                    errorMessage = LogSanitizer.sanitize(obj.optString("error", "Download failed"))
-                )
-            }
-
-            finalTargetFile.parentFile?.mkdirs()
-            if (obj.optBoolean("needsMux", false)) {
-                val vFile = File(obj.optString("videoPath"))
-                val aFile = File(obj.optString("audioPath"))
-                onProgress(
-                    LocalDownloadProgress("MERGING", maxDownloadedSeen, maxTotalSeen, 0L, 0L)
-                )
-                val muxResult = MediaMuxerProcessor.muxVideoAndAudio(vFile, aFile, finalTargetFile)
-                runCatching { vFile.delete() }
-                runCatching { aFile.delete() }
-                muxResult.fold(
-                    onSuccess = {
-                        LocalDownloadOutcome(
-                            ok = true,
-                            filePath = it.absolutePath,
-                            bytesWritten = it.length()
-                        )
-                    },
-                    onFailure = { err ->
-                        LocalDownloadOutcome(
-                            ok = false,
-                            errorCode = "FORMAT_UNAVAILABLE",
-                            errorMessage = LogSanitizer.sanitize(err.localizedMessage ?: "Mux failed")
-                        )
-                    }
+                    errorCode = "FORMAT_UNAVAILABLE",
+                    errorMessage = "Empty response from built-in engine."
                 )
             } else {
-                val outFile = File(obj.optString("filePath"))
-                if (finalTargetFile.exists()) finalTargetFile.delete()
-                if (!outFile.renameTo(finalTargetFile)) {
-                    outFile.copyTo(finalTargetFile, overwrite = true)
-                    outFile.delete()
+                val obj = JSONObject(resultJson)
+                if (!obj.optBoolean("ok", false)) {
+                    LocalDownloadOutcome(
+                        ok = false,
+                        errorCode = obj.optString("errorCode", "FORMAT_UNAVAILABLE"),
+                        errorMessage = LogSanitizer.sanitize(obj.optString("error", "Download failed"))
+                    )
+                } else {
+                    finalTargetFile.parentFile?.mkdirs()
+                    if (obj.optBoolean("needsMux", false)) {
+                        val vFile = File(obj.optString("videoPath"))
+                        val aFile = File(obj.optString("audioPath"))
+                        onProgress(
+                            LocalDownloadProgress("MERGING", maxDownloadedSeen.get(), maxTotalSeen.get(), 0L, 0L)
+                        )
+                        val muxResult = MediaMuxerProcessor.muxVideoAndAudio(vFile, aFile, finalTargetFile)
+                        runCatching { vFile.delete() }
+                        runCatching { aFile.delete() }
+                        muxResult.fold(
+                            onSuccess = {
+                                LocalDownloadOutcome(
+                                    ok = true,
+                                    filePath = it.absolutePath,
+                                    bytesWritten = it.length()
+                                )
+                            },
+                            onFailure = { err ->
+                                LocalDownloadOutcome(
+                                    ok = false,
+                                    errorCode = "FORMAT_UNAVAILABLE",
+                                    errorMessage = LogSanitizer.sanitize(err.localizedMessage ?: "Mux failed")
+                                )
+                            }
+                        )
+                    } else {
+                        val outFile = File(obj.optString("filePath"))
+                        if (finalTargetFile.exists()) finalTargetFile.delete()
+                        if (!outFile.renameTo(finalTargetFile)) {
+                            outFile.copyTo(finalTargetFile, overwrite = true)
+                            outFile.delete()
+                        }
+                        LocalDownloadOutcome(
+                            ok = true,
+                            filePath = finalTargetFile.absolutePath,
+                            bytesWritten = finalTargetFile.length()
+                        )
+                    }
                 }
-                LocalDownloadOutcome(
-                    ok = true,
-                    filePath = finalTargetFile.absolutePath,
-                    bytesWritten = finalTargetFile.length()
-                )
             }
-        }.getOrElse { err ->
+        } catch (t: Throwable) {
             LocalDownloadOutcome(
                 ok = false,
                 errorCode = "FORMAT_UNAVAILABLE",
-                errorMessage = LogSanitizer.sanitize(err.localizedMessage ?: "Local engine error")
+                errorMessage = LogSanitizer.sanitize(t.localizedMessage ?: "Local engine error")
             )
         }
+
+        if (pyOutcome.ok || cancelFlagFile.exists()) return@withContext pyOutcome
+
+        // Fallback to direct progressive URL via OkHttp if available and non-HLS/DASH
+        val directFallback = spec.directUrl?.takeIf { d ->
+            val lower = d.lowercase(Locale.US)
+            d.isNotBlank() && !lower.contains(".m3u8") && !lower.contains(".mpd")
+        }
+        if (directFallback != null) {
+            val directOutcome = downloadWithCdnProfiles(
+                rawUrl = directFallback,
+                destFile = finalTargetFile,
+                cancelFlagFile = cancelFlagFile,
+                onProgress = onProgress
+            )
+            if (directOutcome.ok) return@withContext directOutcome
+        }
+
+        pyOutcome
     }
 
-    /** Multi-profile OkHttp CDN retry (BROWSER_WITH_REFERER -> DESKTOP_NO_REFERER -> CRAWLER_SOCIAL). */
-    fun downloadWithCdnProfiles(rawUrl: String, destFile: File): LocalDownloadOutcome {
+    /** Multi-profile redirect-safe OkHttp CDN retry (BROWSER -> MOBILE -> DESKTOP_NO_REF -> CRAWLER). */
+    fun downloadWithCdnProfiles(
+        rawUrl: String,
+        destFile: File,
+        cancelFlagFile: File? = null,
+        onProgress: ((LocalDownloadProgress) -> Unit)? = null
+    ): LocalDownloadOutcome {
         val url = unescapeUrl(rawUrl)
+        val (safe, reason) = KotlinDirectExtractor.validatePublicHttpsUrl(url, resolveDns = true)
+        if (!safe) {
+            return LocalDownloadOutcome(ok = false, errorCode = "INVALID_URL", errorMessage = reason)
+        }
+
         val referer = inferCdnReferer(url)
         val profiles = listOf(
-            Triple(resolveCdnUserAgent(url), "image/*,*/*;q=0.8", referer),
+            Triple(resolveCdnUserAgent(url), "*/*", referer),
+            Triple(MOBILE_UA, "*/*", referer),
             Triple(DESKTOP_UA, "*/*", null),
             Triple(CRAWLER_UA, "*/*", null)
         )
-        val client = okHttpClient.newBuilder()
+        val client = KotlinDirectExtractor.buildRedirectSafeClient(okHttpClient, cookieVault)
+            .newBuilder()
             .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .addNetworkInterceptor { chain ->
-                val req = chain.request()
-                val cookieHeader = cookieVault.buildCookieHeaderForUrl(req.url.toString())
-                val updated = req.newBuilder().apply {
-                    removeHeader("Cookie")
-                    if (!cookieHeader.isNullOrBlank()) header("Cookie", cookieHeader)
-                }.build()
-                chain.proceed(updated)
-            }
+            .readTimeout(30, TimeUnit.SECONDS)
             .build()
 
         var lastError = "CDN request failed"
         for ((ua, accept, ref) in profiles) {
+            if (cancelFlagFile?.exists() == true) {
+                return LocalDownloadOutcome(ok = false, errorCode = "CANCELLED", errorMessage = "Cancelled")
+            }
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", ua)
@@ -313,29 +454,68 @@ class HybridExtractionEngine(
                     if (!ref.isNullOrBlank()) header("Referer", ref)
                 }
                 .build()
-            runCatching {
+            try {
                 client.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         val ctype = resp.header("Content-Type").orEmpty()
                         if (!ctype.contains("text/html", ignoreCase = true)) {
                             destFile.parentFile?.mkdirs()
+                            val totalBytes = resp.body?.contentLength() ?: -1L
+                            var written = 0L
+                            val startedAt = System.currentTimeMillis()
+                            var lastEmit = 0L
+                            val buf = ByteArray(64 * 1024)
                             resp.body?.byteStream()?.use { input ->
-                                destFile.outputStream().use { output -> input.copyTo(output) }
+                                destFile.outputStream().use { output ->
+                                    while (true) {
+                                        if (cancelFlagFile?.exists() == true) {
+                                            runCatching { destFile.delete() }
+                                            return LocalDownloadOutcome(
+                                                ok = false,
+                                                errorCode = "CANCELLED",
+                                                errorMessage = "Cancelled"
+                                            )
+                                        }
+                                        val read = input.read(buf)
+                                        if (read == -1) break
+                                        output.write(buf, 0, read)
+                                        written += read
+                                        val now = System.currentTimeMillis()
+                                        if (onProgress != null && now - lastEmit >= 500L) {
+                                            lastEmit = now
+                                            val elapsedSec = ((now - startedAt).coerceAtLeast(1L)) / 1000.0
+                                            val speed = (written / elapsedSec).toLong()
+                                            val eta = if (totalBytes > written && speed > 0L) {
+                                                (totalBytes - written) / speed
+                                            } else -1L
+                                            onProgress(
+                                                LocalDownloadProgress("DOWNLOADING", written, totalBytes, speed, eta)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             if (destFile.exists() && destFile.length() > 0L) {
+                                onProgress?.invoke(
+                                    LocalDownloadProgress("DOWNLOADING", written, written, 0L, 0L)
+                                )
                                 return LocalDownloadOutcome(
                                     ok = true,
                                     filePath = destFile.absolutePath,
                                     bytesWritten = destFile.length()
                                 )
                             }
+                        } else {
+                            lastError = "Server returned HTML instead of media"
                         }
                     } else {
                         lastError = "HTTP ${resp.code}"
-                        if (resp.code !in setOf(400, 403, 416)) return@runCatching
+                        if (resp.code !in setOf(400, 403, 406, 416)) return@use
                     }
                 }
-            }.onFailure { lastError = it.localizedMessage ?: lastError }
+            } catch (t: Throwable) {
+                lastError = LogSanitizer.sanitize(t.localizedMessage ?: lastError)
+            }
         }
         return LocalDownloadOutcome(ok = false, errorCode = "FORMAT_UNAVAILABLE", errorMessage = lastError)
     }
@@ -344,7 +524,10 @@ class HybridExtractionEngine(
         const val LOCAL_URI_PREFIX = "localengine://"
         const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        const val MOBILE_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         const val CRAWLER_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+        private const val PYTHON_RETRY_COOLDOWN_MS = 30_000L
 
         fun encodeLocalFormatSpec(
             sourceUrl: String,
@@ -352,11 +535,13 @@ class HybridExtractionEngine(
             requiresMerge: Boolean,
             directUrl: String?
         ): String {
+            val redundantDirect = !directUrl.isNullOrBlank() &&
+                (formatId == "img::$directUrl" || formatId == "direct_url::$directUrl")
             val payload = JSONObject().apply {
                 put("s", sourceUrl)
                 put("f", formatId)
                 put("m", requiresMerge)
-                if (!directUrl.isNullOrBlank()) put("d", directUrl)
+                if (!directUrl.isNullOrBlank() && !redundantDirect) put("d", directUrl)
             }.toString()
             return LOCAL_URI_PREFIX + payload
         }
@@ -375,7 +560,7 @@ class HybridExtractionEngine(
         }
 
         fun inferCdnReferer(url: String): String? {
-            val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+            val host = runCatching { URI(url).host?.lowercase(Locale.US).orEmpty() }.getOrDefault("")
             return when {
                 host.contains("fbcdn.net") || host.contains("fbsbx.com") || host.contains("facebook.com") ->
                     "https://www.facebook.com/"
@@ -390,7 +575,7 @@ class HybridExtractionEngine(
         }
 
         fun resolveCdnUserAgent(url: String): String {
-            val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+            val host = runCatching { URI(url).host?.lowercase(Locale.US).orEmpty() }.getOrDefault("")
             return if (host.contains("fbsbx.com")) CRAWLER_UA else DESKTOP_UA
         }
     }
@@ -402,3 +587,4 @@ data class LocalEngineFormatSpec(
     val requiresMerge: Boolean,
     val directUrl: String?
 )
+

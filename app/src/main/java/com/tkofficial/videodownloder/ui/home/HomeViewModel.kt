@@ -22,6 +22,7 @@ import com.tkofficial.videodownloder.models.UiState
 import com.tkofficial.videodownloder.network.ApiConfigManager
 import com.tkofficial.videodownloder.network.CustomApiConfig
 import com.tkofficial.videodownloder.utilities.FormatUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -289,12 +290,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             _analysisProgress.value = 0.26f
             _analysisStatusText.value = locString(R.string.analysis_stage_connecting)
 
-            val candidates = buildEndpointCandidates(s, target)
-            val apiKey = candidates.firstOrNull()?.second ?: resolveEffectiveApiKey(s)
-            val endpoint = candidates.firstOrNull()?.first ?: s.customExtractorEndpoint.ifBlank {
-                if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
-            }
-
             _analysisProgress.value = 0.42f
             _analysisStatusText.value = locString(R.string.analysis_stage_extracting)
 
@@ -312,6 +307,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 if (s.downloaderEngineMode == DownloaderEngineMode.LOCAL_ENGINE) {
                     container.hybridExtractionEngine.analyze(target)
                 } else {
+                    val candidates = buildEndpointCandidates(s, target)
+                    val apiKey = candidates.firstOrNull()?.second ?: resolveEffectiveApiKey(s)
+                    val endpoint = candidates.firstOrNull()?.first ?: s.customExtractorEndpoint.ifBlank {
+                        if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
+                    }
                     linkAnalyzer.analyze(
                         rawUrl = target,
                         allowHttp = s.allowCleartextHttp,
@@ -327,6 +327,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         endpointCandidates = candidates
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Result.failure(t)
             } finally {
                 tickerJob.cancel()
             }
@@ -441,29 +445,35 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         continue
                     }
 
-                    val analyzed = if (s.downloaderEngineMode == DownloaderEngineMode.LOCAL_ENGINE) {
-                        container.hybridExtractionEngine.analyze(line).getOrNull()
-                    } else {
-                        val candidates = buildEndpointCandidates(s, line)
-                        val apiKey = candidates.firstOrNull()?.second ?: resolveEffectiveApiKey(s)
-                        val endpoint = candidates.firstOrNull()?.first ?: s.customExtractorEndpoint.ifBlank {
-                            if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
+                    val analyzed = try {
+                        if (s.downloaderEngineMode == DownloaderEngineMode.LOCAL_ENGINE) {
+                            container.hybridExtractionEngine.analyze(line).getOrNull()
+                        } else {
+                            val candidates = buildEndpointCandidates(s, line)
+                            val apiKey = candidates.firstOrNull()?.second ?: resolveEffectiveApiKey(s)
+                            val endpoint = candidates.firstOrNull()?.first ?: s.customExtractorEndpoint.ifBlank {
+                                if (CustomApiConfig.isConfigured()) CustomApiConfig.PRIMARY_ENDPOINT else ""
+                            }
+                            val effectiveApiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured())
+                            linkAnalyzer.analyze(
+                                rawUrl = line,
+                                allowHttp = s.allowCleartextHttp,
+                                timeoutSeconds = s.requestTimeoutSeconds,
+                                customEndpoint = endpoint,
+                                decryptedApiKey = apiKey,
+                                secondaryEndpoint = s.secondaryExtractorEndpoint,
+                                backupEndpoint = s.backupExtractorEndpoint,
+                                apiVersion = s.apiVersion,
+                                connectTimeoutSeconds = s.connectTimeoutSeconds,
+                                retryLimit = s.retryLimit,
+                                apiEnabled = effectiveApiEnabled,
+                                endpointCandidates = candidates
+                            ).getOrNull()
                         }
-                        val effectiveApiEnabled = candidates.isNotEmpty() || s.apiEnabled || (s.customExtractorEndpoint.isBlank() && CustomApiConfig.isConfigured())
-                        linkAnalyzer.analyze(
-                            rawUrl = line,
-                            allowHttp = s.allowCleartextHttp,
-                            timeoutSeconds = s.requestTimeoutSeconds,
-                            customEndpoint = endpoint,
-                            decryptedApiKey = apiKey,
-                            secondaryEndpoint = s.secondaryExtractorEndpoint,
-                            backupEndpoint = s.backupExtractorEndpoint,
-                            apiVersion = s.apiVersion,
-                            connectTimeoutSeconds = s.connectTimeoutSeconds,
-                            retryLimit = s.retryLimit,
-                            apiEnabled = effectiveApiEnabled,
-                            endpointCandidates = candidates
-                        ).getOrNull()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
                     }
 
                     if (analyzed != null && analyzed.options.isNotEmpty()) {
@@ -486,6 +496,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     _analysisProgress.value = ((index + 1).toFloat() / lines.size.toFloat()).coerceIn(0f, 1f)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                failedCount = (lines.size - queuedCount).coerceAtLeast(failedCount)
             } finally {
                 _isBatchProcessing.value = false
                 _analysisProgress.value = 0f
