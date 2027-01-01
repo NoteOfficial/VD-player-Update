@@ -1,8 +1,10 @@
 package com.tkofficial.videodownloder.repositories
 
 import android.content.Context
+import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
+import android.webkit.MimeTypeMap
 import com.tkofficial.videodownloder.models.FileEntry
 import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.models.StorageSummary
@@ -28,6 +30,11 @@ class FileManagerRepository(private val context: Context) {
             .filter { showHidden || !it.name.startsWith(".") }
             .map { file ->
                 val cat = if (file.isDirectory) MediaCategory.OTHER else FormatUtils.classifyMimeType(null, file.name)
+                val count = if (file.isDirectory) {
+                    file.listFiles()?.count { showHidden || !it.name.startsWith(".") } ?: 0
+                } else {
+                    -1
+                }
                 FileEntry(
                     name = file.name,
                     path = file.absolutePath,
@@ -36,7 +43,7 @@ class FileManagerRepository(private val context: Context) {
                     lastModified = file.lastModified(),
                     isHidden = file.isHidden || file.name.startsWith("."),
                     category = cat,
-                    childCount = -1
+                    childCount = count
                 )
             }
             .sortedWith(compareByDescending<FileEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
@@ -223,5 +230,32 @@ class FileManagerRepository(private val context: Context) {
         val before = context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
         before
+    }
+
+    fun getFileMimeType(file: File): String {
+        val ext = file.extension.lowercase()
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: when (FormatUtils.classifyMimeType(null, file.name)) {
+                MediaCategory.VIDEO -> "video/*"
+                MediaCategory.AUDIO -> "audio/*"
+                MediaCategory.IMAGE -> "image/*"
+                MediaCategory.DOCUMENT -> "application/pdf"
+                MediaCategory.ARCHIVE -> "application/zip"
+                MediaCategory.OTHER -> "*/*"
+            }
+    }
+
+    suspend fun importUriToDirectory(uri: Uri, destDir: File): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!destDir.exists()) destDir.mkdirs()
+            val rawName = FormatUtils.getFileNameFromUri(context, uri).ifBlank { "imported_${System.currentTimeMillis()}" }
+            val ext = rawName.substringAfterLast('.', "")
+            val safeName = FormatUtils.sanitizeFileName(rawName, ext)
+            val target = FormatUtils.resolveUniqueFile(destDir, safeName)
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(target).use { output -> input.copyTo(output) }
+            } ?: error("Unable to open selected file.")
+            target
+        }
     }
 }

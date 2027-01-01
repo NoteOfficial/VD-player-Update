@@ -62,6 +62,50 @@ class MediaImagesTest(unittest.TestCase):
         self.assertEqual(media_images._infer_referer("https://video.fbcdn.net/x.mp4"), "https://www.facebook.com/")
         self.assertEqual(media_images._infer_referer("https://p16.tiktokcdn.com/x.jpg"), "https://www.tiktok.com/")
 
+    def test_parse_tikwm_response_video_audio_and_slideshow(self):
+        import json
+
+        payload = {
+            "code": 0,
+            "data": {
+                "title": "Cool TikTok Slideshow",
+                "hdplay": "https://cdn.tikwm.com/hd.mp4",
+                "play": "https://cdn.tikwm.com/sd.mp4",
+                "hd_size": 4500000,
+                "size": 2100000,
+                "music": "https://cdn.tikwm.com/sound.mp3",
+                "music_info": {"title": "Trending Beat"},
+                "cover": "https://cdn.tikwm.com/cover.jpg",
+                "images": [
+                    "https://cdn.tikwm.com/slide1.jpg",
+                    "https://cdn.tikwm.com/slide2.jpg",
+                ],
+            },
+        }
+        res = media_images.parse_tikwm_response(json.dumps(payload))
+        self.assertEqual(res["title"], "Cool TikTok Slideshow")
+        self.assertEqual(len(res["videos"]), 2)
+        self.assertEqual(res["videos"][0]["quality"], "1080p")
+        self.assertEqual(res["videos"][0]["url"], "https://cdn.tikwm.com/hd.mp4")
+        self.assertEqual(len(res["audios"]), 1)
+        self.assertEqual(res["audios"][0]["title"], "Trending Beat")
+        img_urls = [i["url"] for i in res["items"]]
+        self.assertIn("https://cdn.tikwm.com/slide1.jpg", img_urls)
+        self.assertIn("https://cdn.tikwm.com/slide2.jpg", img_urls)
+        self.assertIn("https://cdn.tikwm.com/cover.jpg", img_urls)
+
+        bad = media_images.parse_tikwm_response(json.dumps({"code": -1, "msg": "error"}))
+        self.assertEqual(bad["items"], [])
+        self.assertEqual(bad["videos"], [])
+
+    def test_is_social_avatar_or_icon(self):
+        self.assertTrue(media_images._is_social_avatar_or_icon("https://scontent.cdninstagram.com/s150x150/avatar.jpg"))
+        self.assertTrue(media_images._is_social_avatar_or_icon("https://static.xx.fbcdn.net/rsrc.php/v3/ab/icon.png"))
+        self.assertTrue(media_images._is_social_avatar_or_icon("https://example.com/profile_pic/user.jpg"))
+        self.assertTrue(media_images._is_social_avatar_or_icon("https://example.com/logo.svg"))
+        self.assertFalse(media_images._is_social_avatar_or_icon("https://scontent.cdninstagram.com/v/t51.2885-15/full_photo.jpg"))
+
 
 if __name__ == "__main__":
     unittest.main()
+

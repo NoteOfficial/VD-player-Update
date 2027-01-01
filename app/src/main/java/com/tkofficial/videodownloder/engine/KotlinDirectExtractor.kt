@@ -5,8 +5,10 @@ import com.tkofficial.videodownloder.models.MediaFormatOption
 import com.tkofficial.videodownloder.utilities.FormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
 import java.net.Inet4Address
@@ -38,13 +40,21 @@ class KotlinDirectExtractor(
         // 1. Direct media URL probe (video/*, audio/*, image/*)
         probeDirectMedia(client, url)?.let { return@withContext Result.success(it) }
 
-        // 2. YouTube oEmbed + real i.ytimg.com thumbnail fallback
+        // 2. YouTube InnerTube player API (NEVER return thumbnail-only success for a YouTube video link!)
         if (extractYouTubeVideoId(url) != null) {
-            extractYouTubeFallback(client, url)?.let { return@withContext Result.success(it) }
+            extractYouTubeInnerTube(client, url)?.let { return@withContext Result.success(it) }
+            return@withContext Result.failure(
+                IllegalStateException("FORMAT_UNAVAILABLE: YouTube video stream unavailable. Please retry or check network.")
+            )
+        }
+
+        // 2b. TikTok videos & /photo/ slideshows via TikWM API (no watermark)
+        val host = runCatching { URI(url).host?.lowercase(Locale.US).orEmpty() }.getOrDefault("")
+        if (host.contains("tiktok.com")) {
+            extractTikTokViaTikWm(client, url)?.let { return@withContext Result.success(it) }
         }
 
         // 3. HTML / OpenGraph / HTML5 / social JSON extraction across UA profiles
-        val host = runCatching { URI(url).host?.lowercase(Locale.US).orEmpty() }.getOrDefault("")
         val uaProfiles = buildList {
             add(HybridExtractionEngine.DESKTOP_UA)
             add(HybridExtractionEngine.MOBILE_UA)
@@ -144,79 +154,104 @@ class KotlinDirectExtractor(
         return null
     }
 
-    private fun extractYouTubeFallback(client: OkHttpClient, url: String): AnalyzedMedia? {
+    private fun extractYouTubeInnerTube(client: OkHttpClient, url: String): AnalyzedMedia? {
         val videoId = extractYouTubeVideoId(url) ?: return null
-        val encoded = URLEncoder.encode(url, "UTF-8")
-        var title = "YouTube $videoId"
-        runCatching {
-            val req = Request.Builder()
-                .url("https://www.youtube.com/oembed?url=$encoded&format=json")
-                .header("User-Agent", HybridExtractionEngine.DESKTOP_UA)
-                .header("Accept", "application/json")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val body = resp.body?.string().orEmpty()
-                    if (body.isNotBlank()) {
-                        val o = JSONObject(body)
-                        val t = o.optString("title").trim()
-                        if (t.isNotBlank()) title = FormatUtils.cleanDisplayTitle(t)
-                    }
-                }
-            }
-        }
-
-        val thumbCandidates = listOf(
-            "maxresdefault" to "HD Thumbnail",
-            "sddefault" to "SD Thumbnail",
-            "hqdefault" to "HQ Thumbnail"
+        val jsonType = "application/json; charset=utf-8".toMediaType()
+        val clients = listOf(
+            Triple(
+                "ANDROID_VR",
+                "1.60.19",
+                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 14; en_US; Quest 3; Build/UP1A.231005.007)"
+            ),
+            Triple(
+                "IOS",
+                "19.29.1",
+                "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)"
+            ),
+            Triple(
+                "ANDROID",
+                "19.29.37",
+                "com.google.android.youtube/19.29.37 (Linux; U; Android 14; en_US) gzip"
+            ),
         )
-        val options = mutableListOf<MediaFormatOption>()
-        for ((name, label) in thumbCandidates) {
-            val thumbUrl = "https://i.ytimg.com/vi/$videoId/$name.jpg"
-            val exists = runCatching {
-                val req = Request.Builder()
-                    .url(thumbUrl)
-                    .head()
-                    .header("User-Agent", HybridExtractionEngine.DESKTOP_UA)
-                    .build()
-                client.newCall(req).execute().use { it.isSuccessful }
-            }.getOrDefault(false)
-            if (exists) {
-                val fid = "img::$thumbUrl"
-                options.add(
-                    MediaFormatOption(
-                        id = fid,
-                        label = label,
-                        downloadUrl = HybridExtractionEngine.encodeLocalFormatSpec(
-                            sourceUrl = url,
-                            formatId = fid,
-                            requiresMerge = false,
-                            directUrl = null
-                        ),
-                        mimeType = "image/jpeg",
-                        quality = if (name == "maxresdefault") "HD" else "SD",
-                        estimatedBytes = -1L,
-                        supportsRange = false
+        var bestResult: AnalyzedMedia? = null
+        var bestMaxH = -1
+
+        for ((clientName, clientVersion, clientUa) in clients) {
+            val payload = JSONObject().apply {
+                put("videoId", videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+                put(
+                    "context",
+                    JSONObject().put(
+                        "client",
+                        JSONObject().apply {
+                            put("clientName", clientName)
+                            put("clientVersion", clientVersion)
+                            put("hl", "en")
+                            put("gl", "US")
+                            if (clientName.startsWith("ANDROID")) {
+                                put("androidSdkVersion", 34)
+                                put("osName", "Android")
+                                put("osVersion", "14")
+                            } else if (clientName == "IOS") {
+                                put("deviceModel", "iPhone16,2")
+                                put("osName", "iPhone")
+                                put("osVersion", "17.5.1.21F90")
+                            }
+                        }
                     )
                 )
             }
-        }
+            val clientId = when (clientName) {
+                "ANDROID_VR" -> "28"
+                "IOS" -> "5"
+                else -> "3"
+            }
+            val req = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .post(payload.toString().toRequestBody(jsonType))
+                .header("User-Agent", clientUa)
+                .header("X-YouTube-Client-Name", clientId)
+                .header("X-YouTube-Client-Version", clientVersion)
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/")
+                .build()
+            val body = runCatching {
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    resp.body?.string()
+                }
+            }.getOrNull() ?: continue
 
-        if (options.isEmpty()) return null
-        return AnalyzedMedia(
-            sourceUrl = url,
-            title = title,
-            platform = "YouTube",
-            thumbnailUrl = options.first().id.removePrefix("img::"),
-            durationMs = null,
-            totalBytes = -1L,
-            mimeType = "image/jpeg",
-            mediaCategory = FormatUtils.classifyMimeType("image/jpeg", title),
-            supportsRange = false,
-            options = options,
-            analysisNotes = "Video stream unavailable on fallback; high-res thumbnails retrieved."
-        )
+            val parsed = parseInnerTubeResponse(url, body, clientUa) ?: continue
+            val maxH = parsed.options
+                .filter { it.mimeType.startsWith("video/") }
+                .maxOfOrNull { it.quality.removeSuffix("p").toIntOrNull() ?: 0 } ?: 0
+            if (maxH > bestMaxH) {
+                bestMaxH = maxH
+                bestResult = parsed
+            }
+            if (maxH >= 720) return parsed
+        }
+        return bestResult
+    }
+
+    private fun extractTikTokViaTikWm(client: OkHttpClient, url: String): AnalyzedMedia? {
+        val encoded = URLEncoder.encode(url, "UTF-8")
+        val req = Request.Builder()
+            .url("https://www.tikwm.com/api/?url=$encoded&hd=1")
+            .header("User-Agent", HybridExtractionEngine.MOBILE_UA)
+            .header("Accept", "application/json")
+            .build()
+        val body = runCatching {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                resp.body?.string()
+            }
+        }.getOrNull() ?: return null
+        return parseTikWmJson(url, body)
     }
 
     private fun fetchPageHtml(client: OkHttpClient, url: String, userAgent: String): String? {
@@ -641,5 +676,306 @@ class KotlinDirectExtractor(
             .replace("&apos;", "'")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
+
+        /** Pure JVM-testable parser for YouTube InnerTube player JSON. */
+        fun parseInnerTubeResponse(sourceUrl: String, rawJson: String, clientUa: String): AnalyzedMedia? {
+            val data = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+            val status = data.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+            if (status.isNotBlank() && status != "OK") return null
+
+            val vd = data.optJSONObject("videoDetails") ?: return null
+            val title = FormatUtils.cleanDisplayTitle(vd.optString("title", "YouTube Video"))
+            val durationMs = vd.optLong("lengthSeconds", 0L).takeIf { it > 0L }?.times(1000L)
+            val thumbs = vd.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+            var bestThumb: String? = null
+            var bestThumbScore = -1
+            if (thumbs != null) {
+                for (i in 0 until thumbs.length()) {
+                    val t = thumbs.optJSONObject(i) ?: continue
+                    val u = t.optString("url")
+                    if (!u.startsWith("https://")) continue
+                    val sc = t.optInt("width", 0) * t.optInt("height", 0)
+                    if (sc > bestThumbScore) {
+                        bestThumbScore = sc
+                        bestThumb = u
+                    }
+                }
+            }
+
+            val streaming = data.optJSONObject("streamingData") ?: return null
+            val progArr = streaming.optJSONArray("formats")
+            val adapArr = streaming.optJSONArray("adaptiveFormats")
+            val options = mutableListOf<MediaFormatOption>()
+            val seen = mutableSetOf<String>()
+
+            var bestAacUrl: String? = null
+            var bestAacBr = -1
+            var bestAacSize = -1L
+
+            if (adapArr != null) {
+                for (i in 0 until adapArr.length()) {
+                    val f = adapArr.optJSONObject(i) ?: continue
+                    val fu = f.optString("url").takeIf { it.startsWith("https://") } ?: continue
+                    val mimeFull = f.optString("mimeType")
+                    val mimeBase = mimeFull.substringBefore(';').trim().lowercase(Locale.US)
+                    if (mimeBase.startsWith("audio/") &&
+                        (mimeBase.contains("mp4") || mimeFull.contains("mp4a", true) || mimeFull.contains("aac", true))
+                    ) {
+                        val br = f.optInt("bitrate", 0)
+                        if (br > bestAacBr) {
+                            bestAacBr = br
+                            bestAacUrl = fu
+                            bestAacSize = f.optLong("contentLength", -1L)
+                        }
+                    }
+                }
+            }
+
+            if (progArr != null) {
+                for (i in 0 until progArr.length()) {
+                    val f = progArr.optJSONObject(i) ?: continue
+                    val fu = f.optString("url").takeIf { it.startsWith("https://") } ?: continue
+                    val mimeBase = f.optString("mimeType", "video/mp4").substringBefore(';').trim().lowercase(Locale.US)
+                    val h = f.optInt("height", 0)
+                    val q = if (h > 0) "${h}p" else f.optString("qualityLabel", "HD")
+                    if (!seen.add("prog:$q")) continue
+                    val fid = "it_direct::${f.optString("itag", q)}"
+                    options.add(
+                        MediaFormatOption(
+                            id = fid,
+                            label = "$q • Ready",
+                            downloadUrl = HybridExtractionEngine.encodeLocalFormatSpec(
+                                sourceUrl = sourceUrl,
+                                formatId = fid,
+                                requiresMerge = false,
+                                directUrl = fu,
+                                targetHeight = h,
+                                mediaKind = "video",
+                                userAgent = clientUa
+                            ),
+                            mimeType = mimeBase.ifBlank { "video/mp4" },
+                            quality = q,
+                            estimatedBytes = f.optLong("contentLength", -1L),
+                            supportsRange = false
+                        )
+                    )
+                }
+            }
+
+            if (bestAacUrl != null && adapArr != null) {
+                for (i in 0 until adapArr.length()) {
+                    val f = adapArr.optJSONObject(i) ?: continue
+                    val fu = f.optString("url").takeIf { it.startsWith("https://") } ?: continue
+                    val mimeFull = f.optString("mimeType").lowercase(Locale.US)
+                    if (!mimeFull.startsWith("video/mp4")) continue
+                    if (listOf("avc1", "h264", "hvc1", "hev1", "mp4v").none { mimeFull.contains(it) }) continue
+                    val h = f.optInt("height", 0)
+                    if (h <= 0) continue
+                    val q = "${h}p"
+                    if (!seen.add("mux:$q")) continue
+                    val vSize = f.optLong("contentLength", -1L)
+                    val estTotal = if (vSize > 0 && bestAacSize > 0) vSize + bestAacSize else vSize
+                    val fid = "it_mux::${f.optString("itag", q)}"
+                    options.add(
+                        MediaFormatOption(
+                            id = fid,
+                            label = "$q • HD Audio",
+                            downloadUrl = HybridExtractionEngine.encodeLocalFormatSpec(
+                                sourceUrl = sourceUrl,
+                                formatId = fid,
+                                requiresMerge = true,
+                                directUrl = fu,
+                                targetHeight = h,
+                                mediaKind = "video",
+                                audioDirectUrl = bestAacUrl,
+                                userAgent = clientUa
+                            ),
+                            mimeType = "video/mp4",
+                            quality = q,
+                            estimatedBytes = estTotal,
+                            supportsRange = false
+                        )
+                    )
+                }
+            }
+
+            if (bestAacUrl != null) {
+                val fid = "it_direct::audio_best"
+                options.add(
+                    MediaFormatOption(
+                        id = fid,
+                        label = "Audio • M4A",
+                        downloadUrl = HybridExtractionEngine.encodeLocalFormatSpec(
+                            sourceUrl = sourceUrl,
+                            formatId = fid,
+                            requiresMerge = false,
+                            directUrl = bestAacUrl,
+                            mediaKind = "audio",
+                            userAgent = clientUa
+                        ),
+                        mimeType = "audio/mp4",
+                        quality = if (bestAacBr > 0) "Audio ${bestAacBr / 1000}kbps" else "Audio",
+                        estimatedBytes = bestAacSize,
+                        supportsRange = false
+                    )
+                )
+            }
+
+            if (options.isEmpty()) return null
+            if (!bestThumb.isNullOrBlank()) {
+                val tid = "img::$bestThumb"
+                options.add(
+                    MediaFormatOption(
+                        id = tid,
+                        label = "Thumbnail HD",
+                        downloadUrl = HybridExtractionEngine.encodeLocalFormatSpec(
+                            sourceUrl = sourceUrl,
+                            formatId = tid,
+                            requiresMerge = false,
+                            directUrl = null,
+                            mediaKind = "image"
+                        ),
+                        mimeType = "image/jpeg",
+                        quality = "HD",
+                        estimatedBytes = -1L,
+                        supportsRange = false
+                    )
+                )
+            }
+            val first = options.first()
+            return AnalyzedMedia(
+                sourceUrl = sourceUrl,
+                title = title,
+                platform = "YouTube",
+                thumbnailUrl = bestThumb,
+                durationMs = durationMs,
+                totalBytes = first.estimatedBytes,
+                mimeType = first.mimeType,
+                mediaCategory = FormatUtils.classifyMimeType(first.mimeType, title),
+                supportsRange = false,
+                options = options,
+                analysisNotes = "Direct YouTube stream"
+            )
+        }
+
+        /** Pure JVM-testable parser for TikWM API responses (videos & /photo/ slideshows). */
+        fun parseTikWmJson(sourceUrl: String, rawJson: String): AnalyzedMedia? {
+            val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+            if (root.optInt("code", -1) != 0) return null
+            val data = root.optJSONObject("data") ?: return null
+            val title = FormatUtils.cleanDisplayTitle(data.optString("title", "TikTok Media").ifBlank { "TikTok Media" })
+            val cover = data.optString("cover").takeIf { it.startsWith("https://") }
+                ?: data.optString("origin_cover").takeIf { it.startsWith("https://") }
+            val options = mutableListOf<MediaFormatOption>()
+
+            listOf(
+                Triple("hdplay", "HD Video (No Watermark)", "1080p"),
+                Triple("play", "Video (No Watermark)", "720p"),
+                Triple("wmplay", "Video (Standard)", "SD")
+            ).forEach { (key, label, q) ->
+                val vu = data.optString(key).takeIf { it.startsWith("https://") } ?: return@forEach
+                val fid = "direct_url::$vu"
+                val sz = data.optLong(if (key == "hdplay") "hd_size" else "size", -1L)
+                options.add(
+                    MediaFormatOption(
+                        id = fid,
+                        label = label,
+                        downloadUrl = HybridExtractionEngine.encodeLocalFormatSpec(
+                            sourceUrl = sourceUrl,
+                            formatId = fid,
+                            requiresMerge = false,
+                            directUrl = null,
+                            mediaKind = "video"
+                        ),
+                        mimeType = "video/mp4",
+                        quality = q,
+                        estimatedBytes = if (sz > 0) sz else -1L,
+                        supportsRange = false
+                    )
+                )
+            }
+
+            val music = data.optString("music").takeIf { it.startsWith("https://") }
+            if (music != null) {
+                val fid = "direct_url::$music"
+                options.add(
+                    MediaFormatOption(
+                        id = fid,
+                        label = "TikTok Audio",
+                        downloadUrl = HybridExtractionEngine.encodeLocalFormatSpec(
+                            sourceUrl = sourceUrl,
+                            formatId = fid,
+                            requiresMerge = false,
+                            directUrl = null,
+                            mediaKind = "audio"
+                        ),
+                        mimeType = "audio/mpeg",
+                        quality = "Audio",
+                        estimatedBytes = -1L,
+                        supportsRange = false
+                    )
+                )
+            }
+
+            val imagesArr = data.optJSONArray("images")
+            if (imagesArr != null && imagesArr.length() > 0) {
+                for (i in 0 until imagesArr.length()) {
+                    val iu = imagesArr.optString(i).takeIf { it.startsWith("https://") } ?: continue
+                    val fid = "img::$iu"
+                    options.add(
+                        MediaFormatOption(
+                            id = fid,
+                            label = "Slide ${i + 1}",
+                            downloadUrl = HybridExtractionEngine.encodeLocalFormatSpec(
+                                sourceUrl = sourceUrl,
+                                formatId = fid,
+                                requiresMerge = false,
+                                directUrl = null,
+                                mediaKind = "image"
+                            ),
+                            mimeType = "image/jpeg",
+                            quality = "HD",
+                            estimatedBytes = -1L,
+                            supportsRange = false
+                        )
+                    )
+                }
+            } else if (cover != null) {
+                val fid = "img::$cover"
+                options.add(
+                    MediaFormatOption(
+                        id = fid,
+                        label = "Cover Photo",
+                        downloadUrl = HybridExtractionEngine.encodeLocalFormatSpec(
+                            sourceUrl = sourceUrl,
+                            formatId = fid,
+                            requiresMerge = false,
+                            directUrl = null,
+                            mediaKind = "image"
+                        ),
+                        mimeType = "image/jpeg",
+                        quality = "HD",
+                        estimatedBytes = -1L,
+                        supportsRange = false
+                    )
+                )
+            }
+
+            if (options.isEmpty()) return null
+            val first = options.first()
+            return AnalyzedMedia(
+                sourceUrl = sourceUrl,
+                title = title,
+                platform = "TikTok",
+                thumbnailUrl = cover ?: imagesArr?.optString(0)?.takeIf { it.startsWith("https://") },
+                durationMs = data.optLong("duration", 0L).takeIf { it > 0L }?.times(1000L),
+                totalBytes = first.estimatedBytes,
+                mimeType = first.mimeType,
+                mediaCategory = FormatUtils.classifyMimeType(first.mimeType, title),
+                supportsRange = false,
+                options = options,
+                analysisNotes = "No-watermark TikTok extractor"
+            )
+        }
     }
 }

@@ -1,5 +1,8 @@
 package com.tkofficial.videodownloder.ui.themes
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,12 +27,23 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -41,8 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -57,6 +78,7 @@ import com.tkofficial.videodownloder.ui.components.VaPrimaryButton
 import com.tkofficial.videodownloder.ui.components.VaStatusChip
 import com.tkofficial.videodownloder.ui.components.vaBouncePress
 import com.tkofficial.videodownloder.ui.profile.ProfileViewModel
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,11 +93,44 @@ fun ThemeStudioScreen(
         viewModel.updateSettings { it.copy(themeConfig = next) }
     }
 
-    val accentSwatches = listOf(null, 0xFF4D8EFF, 0xFF7957FF, 0xFF27D7FF, 0xFF10B981, 0xFFEC4899, 0xFFF97316, 0xFFFACC15)
-    val bgSwatches = listOf(null, 0xFF0A0F1E, 0xFF000000, 0xFF07151A, 0xFF1A0F16, 0xFFF4F7FC)
-    val cardSwatches = listOf(null, 0xFF131C33, 0xFF0B0E17, 0xFF0E232B, 0xFF281722, 0xFFFFFFFF)
+    val accentSwatches = remember {
+        listOf(
+            null,
+            0xFF2563EB,
+            0xFF6366F1,
+            0xFF0EA5E9,
+            0xFF10B981,
+            0xFFEC4899,
+            0xFFF97316,
+            0xFFFACC15,
+            0xFF14B8A6
+        )
+    }
+    val bgSwatches = remember {
+        listOf(
+            null,
+            0xFFFFFFFF,
+            0xFFF6F8FC,
+            0xFFF1F5F9,
+            0xFF0A0F1E,
+            0xFF000000,
+            0xFF07151A,
+            0xFF1A0F16
+        )
+    }
+    val cardSwatches = remember {
+        listOf(
+            null,
+            0xFFFFFFFF,
+            0xFFF8FAFC,
+            0xFFEEF2F9,
+            0xFF131C33,
+            0xFF0B0E17,
+            0xFF0E232B,
+            0xFF281722
+        )
+    }
 
-    // Live preview wraps the screen itself!
     DownloaderVaTheme(
         config = draft,
         batterySaver = settings.batterySaverMode,
@@ -86,186 +141,576 @@ fun ThemeStudioScreen(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(stringResource(R.string.menu_themes)) },
+                    title = {
+                        Column {
+                            Text(
+                                text = stringResource(R.string.menu_themes),
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = if (draft.followSystem) {
+                                    stringResource(R.string.theme_follow_system)
+                                } else {
+                                    val p = runCatching { ThemePreset.valueOf(draft.preset) }.getOrDefault(ThemePreset.LIGHT)
+                                    stringResource(p.labelRes)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
                     navigationIcon = {
-                        VaIconButton(onClick = onBack) {
+                        VaIconButton(onClick = onBack, modifier = Modifier.testTag("theme_back_button")) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = tokens.background)
                 )
             },
-            containerColor = tokens.background
-        ) { padding ->
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Live Preview Card
-                item {
-                    VaCard(highlighted = true) {
-                        Text(stringResource(R.string.theme_live_preview), style = MaterialTheme.typography.titleLarge)
-                        Spacer(Modifier.height(4.dp))
-                        Text(stringResource(R.string.theme_live_preview_desc), style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            VaStatusChip(stringResource(R.string.theme_accent_chip), tokens.primaryAccent)
-                            VaStatusChip(stringResource(R.string.theme_glow_chip, (draft.glowIntensity * 100).toInt()), tokens.tertiaryAccent)
-                            VaStatusChip("${draft.borderRadiusDp.toInt()}dp", tokens.secondaryAccent)
-                        }
-                    }
-                }
-
-                // 8 Presets
-                item {
-                    VaCard {
-                        Text(stringResource(R.string.theme_presets_title), style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ThemePreset.entries.forEach { preset ->
-                                FilterChip(
-                                    selected = !draft.followSystem && draft.preset == preset.name,
-                                    onClick = { applyImmediate(draft.copy(preset = preset.name, followSystem = false)) },
-                                    label = { Text(stringResource(preset.labelRes)) }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(stringResource(R.string.theme_follow_system))
-                            Switch(
-                                checked = draft.followSystem,
-                                onCheckedChange = { applyImmediate(draft.copy(followSystem = it)) }
-                            )
-                        }
-                    }
-                }
-
-                // Color Overrides
-                item {
-                    VaCard {
-                        Text(stringResource(R.string.theme_accent_override), style = MaterialTheme.typography.titleMedium)
-                        ColorSwatchRow(accentSwatches, draft.customAccentHex) { applyImmediate(draft.copy(customAccentHex = it)) }
-                        Spacer(Modifier.height(10.dp))
-                        Text(stringResource(R.string.theme_bg_override), style = MaterialTheme.typography.titleMedium)
-                        ColorSwatchRow(bgSwatches, draft.customBackgroundHex) { applyImmediate(draft.copy(customBackgroundHex = it)) }
-                        Spacer(Modifier.height(10.dp))
-                        Text(stringResource(R.string.theme_card_override), style = MaterialTheme.typography.titleMedium)
-                        ColorSwatchRow(cardSwatches, draft.customCardHex) { applyImmediate(draft.copy(customCardHex = it)) }
-                        Spacer(Modifier.height(10.dp))
-                        Text(stringResource(R.string.theme_icon_override), style = MaterialTheme.typography.titleMedium)
-                        ColorSwatchRow(accentSwatches, draft.customIconHex) { applyImmediate(draft.copy(customIconHex = it)) }
-                    }
-                }
-
-                // Geometry, Glow, Shadow, Typography & Motion
-                item {
-                    VaCard {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.theme_gradients))
-                            Switch(checked = draft.enableGradients, onCheckedChange = { applyImmediate(draft.copy(enableGradients = it)) })
-                        }
-                        Text(stringResource(R.string.theme_glow, (draft.glowIntensity * 100).toInt()), style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            value = draft.glowIntensity,
-                            onValueChange = { draft = draft.copy(glowIntensity = it) },
-                            onValueChangeFinished = { applyImmediate(draft) }
-                        )
-
-                        Text(stringResource(R.string.theme_radius, draft.borderRadiusDp.toInt()), style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            value = draft.borderRadiusDp,
-                            valueRange = 8f..28f,
-                            onValueChange = { draft = draft.copy(borderRadiusDp = it) },
-                            onValueChangeFinished = { applyImmediate(draft) }
-                        )
-
-                        Text(stringResource(R.string.theme_shadow, (draft.shadowIntensity * 100).toInt()), style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            value = draft.shadowIntensity,
-                            onValueChange = { draft = draft.copy(shadowIntensity = it) },
-                            onValueChangeFinished = { applyImmediate(draft) }
-                        )
-
-                        Text(stringResource(R.string.theme_font_scale, String.format(java.util.Locale.US, "%.2f", draft.fontScale)), style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            value = draft.fontScale,
-                            valueRange = 0.85f..1.3f,
-                            onValueChange = { draft = draft.copy(fontScale = it) },
-                            onValueChangeFinished = { applyImmediate(draft) }
-                        )
-
-                        Text(stringResource(R.string.theme_anim_speed, String.format(java.util.Locale.US, "%.1f", draft.animationSpeed)), style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            value = draft.animationSpeed,
-                            valueRange = 0.5f..2.0f,
-                            onValueChange = { draft = draft.copy(animationSpeed = it) },
-                            onValueChangeFinished = { applyImmediate(draft) }
-                        )
-
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.theme_reduce_motion))
-                            Switch(checked = draft.reduceMotion, onCheckedChange = { applyImmediate(draft.copy(reduceMotion = it)) })
-                        }
-                    }
-                }
-
-                // Navigation & Icon Style
-                item {
-                    VaCard {
-                        Text(stringResource(R.string.theme_nav_style), style = MaterialTheme.typography.titleMedium)
-                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            NavStyle.entries.forEach { ns ->
-                                FilterChip(
-                                    selected = draft.navStyle == ns.name,
-                                    onClick = { applyImmediate(draft.copy(navStyle = ns.name)) },
-                                    label = { Text(stringResource(ns.labelRes)) }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(stringResource(R.string.theme_icon_style), style = MaterialTheme.typography.titleMedium)
-                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            IconStyle.entries.forEach { ic ->
-                                FilterChip(
-                                    selected = draft.iconStyle == ic.name,
-                                    onClick = { applyImmediate(draft.copy(iconStyle = ic.name)) },
-                                    label = { Text(stringResource(ic.labelRes)) }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Save & Reset
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            bottomBar = {
+                Surface(
+                    color = tokens.cardSurface,
+                    tonalElevation = 3.dp,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.dp, tokens.borderSubtle.copy(alpha = 0.6f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         VaOutlinedButton(
                             onClick = {
                                 draft = ThemeConfig()
                                 viewModel.resetThemeConfig()
                             },
-                            modifier = Modifier.weight(1f).height(50.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("theme_reset_button"),
                             shape = RoundedCornerShape(tokens.smallRadius)
                         ) {
+                            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.btn_reset))
                         }
                         VaPrimaryButton(
                             text = stringResource(R.string.btn_save),
-                            onClick = {
-                                viewModel.saveThemeConfig(draft) {
-                                    onBack()
+                            onClick = { viewModel.saveThemeConfig(draft) { onBack() } },
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .testTag("theme_save_button")
+                        )
+                    }
+                }
+            },
+            containerColor = tokens.background
+        ) { padding ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // Full-width Live Mini App Preview
+                item {
+                    LiveMiniAppPreviewCard(
+                        draft = draft,
+                        tokens = tokens,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // 2-Column Visual Preset Grid (all 8 presets, no clipping!)
+                item {
+                    VaCard(modifier = Modifier.fillMaxWidth()) {
+                        SectionHeaderRow(
+                            icon = Icons.Rounded.Palette,
+                            title = stringResource(R.string.theme_presets_title),
+                            tint = tokens.primaryAccent
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        val rows = remember { ThemePreset.entries.chunked(2) }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rows.forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    pair.forEach { preset ->
+                                        val isSelected = !draft.followSystem && draft.preset == preset.name
+                                        PresetGridTile(
+                                            preset = preset,
+                                            selected = isSelected,
+                                            radius = tokens.smallRadius,
+                                            onClick = {
+                                                applyImmediate(
+                                                    draft.copy(
+                                                        preset = preset.name,
+                                                        followSystem = false,
+                                                        customBackgroundHex = null,
+                                                        customCardHex = null
+                                                    )
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("theme_preset_${preset.name.lowercase(Locale.US)}")
+                                        )
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(tokens.smallRadius),
+                            color = tokens.elevatedSurface
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.theme_follow_system),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = draft.followSystem,
+                                    onCheckedChange = { applyImmediate(draft.copy(followSystem = it)) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Color Override Pickers (48.dp touch targets + luminance checkmarks)
+                item {
+                    VaCard(modifier = Modifier.fillMaxWidth()) {
+                        SectionHeaderRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = stringResource(R.string.theme_accent_override),
+                            tint = tokens.secondaryAccent
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        ColorSwatchRow(accentSwatches, draft.customAccentHex, tokens.primaryAccent) {
+                            applyImmediate(draft.copy(customAccentHex = it))
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(R.string.theme_bg_override),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        ColorSwatchRow(bgSwatches, draft.customBackgroundHex, tokens.primaryAccent) {
+                            applyImmediate(draft.copy(customBackgroundHex = it))
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(R.string.theme_card_override),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        ColorSwatchRow(cardSwatches, draft.customCardHex, tokens.primaryAccent) {
+                            applyImmediate(draft.copy(customCardHex = it))
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = stringResource(R.string.theme_icon_override),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        ColorSwatchRow(accentSwatches, draft.customIconHex, tokens.primaryAccent) {
+                            applyImmediate(draft.copy(customIconHex = it))
+                        }
+                    }
+                }
+
+                // Geometry, Glow, Typography & Motion Sliders
+                item {
+                    VaCard(modifier = Modifier.fillMaxWidth()) {
+                        SectionHeaderRow(
+                            icon = Icons.Rounded.Tune,
+                            title = stringResource(R.string.theme_gradients),
+                            tint = tokens.tertiaryAccent
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LabeledSwitchRow(
+                            label = stringResource(R.string.theme_gradients),
+                            checked = draft.enableGradients,
+                            onCheckedChange = { applyImmediate(draft.copy(enableGradients = it)) }
+                        )
+                        Spacer(Modifier.height(6.dp))
+
+                        LabeledSliderRow(
+                            label = stringResource(R.string.theme_glow, (draft.glowIntensity * 100).toInt()),
+                            badge = "${(draft.glowIntensity * 100).toInt()}%",
+                            value = draft.glowIntensity,
+                            valueRange = 0f..1f,
+                            accent = tokens.primaryAccent,
+                            onValueChange = { draft = draft.copy(glowIntensity = it) },
+                            onValueChangeFinished = { applyImmediate(draft) }
+                        )
+
+                        LabeledSliderRow(
+                            label = stringResource(R.string.theme_radius, draft.borderRadiusDp.toInt()),
+                            badge = "${draft.borderRadiusDp.toInt()}dp",
+                            value = draft.borderRadiusDp,
+                            valueRange = 8f..28f,
+                            accent = tokens.primaryAccent,
+                            onValueChange = { draft = draft.copy(borderRadiusDp = it) },
+                            onValueChangeFinished = { applyImmediate(draft) }
+                        )
+
+                        LabeledSliderRow(
+                            label = stringResource(R.string.theme_shadow, (draft.shadowIntensity * 100).toInt()),
+                            badge = "${(draft.shadowIntensity * 100).toInt()}%",
+                            value = draft.shadowIntensity,
+                            valueRange = 0f..1f,
+                            accent = tokens.primaryAccent,
+                            onValueChange = { draft = draft.copy(shadowIntensity = it) },
+                            onValueChangeFinished = { applyImmediate(draft) }
+                        )
+
+                        LabeledSliderRow(
+                            label = stringResource(R.string.theme_font_scale, String.format(Locale.US, "%.2f", draft.fontScale)),
+                            badge = String.format(Locale.US, "%.2fx", draft.fontScale),
+                            value = draft.fontScale.coerceIn(0.85f, 1.20f),
+                            valueRange = 0.85f..1.20f,
+                            accent = tokens.primaryAccent,
+                            onValueChange = { draft = draft.copy(fontScale = it) },
+                            onValueChangeFinished = { applyImmediate(draft) }
+                        )
+
+                        LabeledSliderRow(
+                            label = stringResource(R.string.theme_anim_speed, String.format(Locale.US, "%.1f", draft.animationSpeed)),
+                            badge = String.format(Locale.US, "%.1fx", draft.animationSpeed),
+                            value = draft.animationSpeed,
+                            valueRange = 0.5f..2.0f,
+                            accent = tokens.primaryAccent,
+                            onValueChange = { draft = draft.copy(animationSpeed = it) },
+                            onValueChangeFinished = { applyImmediate(draft) }
+                        )
+
+                        Spacer(Modifier.height(4.dp))
+                        LabeledSwitchRow(
+                            label = stringResource(R.string.theme_reduce_motion),
+                            checked = draft.reduceMotion,
+                            onCheckedChange = { applyImmediate(draft.copy(reduceMotion = it)) }
+                        )
+                    }
+                }
+
+                // Navigation & Icon Style Segmented Pickers
+                item {
+                    VaCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.theme_nav_style), style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            NavStyle.entries.forEach { ns ->
+                                val isSel = draft.navStyle == ns.name
+                                SegmentedChoiceTile(
+                                    label = stringResource(ns.labelRes),
+                                    selected = isSel,
+                                    accent = tokens.primaryAccent,
+                                    radius = tokens.smallRadius,
+                                    onClick = { applyImmediate(draft.copy(navStyle = ns.name)) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(stringResource(R.string.theme_icon_style), style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconStyle.entries.forEach { ic ->
+                                val isSel = draft.iconStyle == ic.name
+                                SegmentedChoiceTile(
+                                    label = stringResource(ic.labelRes),
+                                    selected = isSel,
+                                    accent = tokens.primaryAccent,
+                                    radius = tokens.smallRadius,
+                                    onClick = { applyImmediate(draft.copy(iconStyle = ic.name)) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item { Spacer(Modifier.height(8.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveMiniAppPreviewCard(
+    draft: ThemeConfig,
+    tokens: VaTokens,
+    modifier: Modifier = Modifier
+) {
+    VaCard(
+        modifier = modifier,
+        highlighted = true
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.theme_live_preview),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+                Text(
+                    text = stringResource(R.string.theme_live_preview_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            VaStatusChip("${draft.borderRadiusDp.toInt()}dp", tokens.primaryAccent)
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Embedded miniature phone preview
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(tokens.smallRadius),
+            color = tokens.background,
+            border = BorderStroke(1.dp, tokens.borderSubtle)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(tokens.heroGradient),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "Outfit • Inter • 1080p MP4",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Rounded.Home,
+                        contentDescription = null,
+                        tint = tokens.iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(tokens.smallRadius))
+                            .background(tokens.heroGradient),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = stringResource(R.string.theme_accent_chip),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp),
+                        shape = RoundedCornerShape(tokens.smallRadius),
+                        color = tokens.cardSurface,
+                        border = BorderStroke(1.dp, tokens.borderSubtle)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = stringResource(R.string.theme_glow_chip, (draft.glowIntensity * 100).toInt()),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tokens.primaryAccent
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresetGridTile(
+    preset: ThemePreset,
+    selected: Boolean,
+    radius: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val preview = remember(preset) { previewPaletteForPreset(preset) }
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) preview.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+        animationSpec = tween(160),
+        label = "preset_border"
+    )
+    val interaction = remember { MutableInteractionSource() }
+
+    Surface(
+        modifier = modifier
+            .height(66.dp)
+            .vaBouncePress(interaction, 0.96f)
+            .clip(RoundedCornerShape(radius))
+            .clickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick),
+        shape = RoundedCornerShape(radius),
+        color = preview.background,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+        shadowElevation = if (selected) 4.dp else 0.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(12.dp).clip(CircleShape).background(preview.primary))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(preview.secondary))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(preview.tertiary))
+                }
+                if (selected) {
+                    Icon(
+                        Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = preview.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Text(
+                text = stringResource(preset.labelRes),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = if (preview.isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColorSwatchRow(
+    swatches: List<Long?>,
+    selected: Long?,
+    accent: Color,
+    onSelect: (Long?) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        swatches.forEach { hex ->
+            val isSel = selected == hex
+            val fillColor = hex?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceVariant
+            val checkTint = if (fillColor.luminance() > 0.55f) Color(0xFF0F172A) else Color.White
+            val interaction = remember { MutableInteractionSource() }
+
+            // Enforce 48.dp touch target around 34.dp visual swatch
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .vaBouncePress(interaction, 0.9f)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = { onSelect(hex) }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (isSel) 36.dp else 32.dp)
+                        .clip(CircleShape)
+                        .background(fillColor)
+                        .border(
+                            width = if (isSel) 2.5.dp else 1.dp,
+                            color = if (isSel) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (hex == null) {
+                        Text(
+                            text = stringResource(R.string.theme_auto),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    } else if (isSel) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = checkTint,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -275,38 +720,113 @@ fun ThemeStudioScreen(
 }
 
 @Composable
-private fun ColorSwatchRow(
-    swatches: List<Long?>,
-    selected: Long?,
-    onSelect: (Long?) -> Unit
+private fun SectionHeaderRow(
+    icon: ImageVector,
+    title: String,
+    tint: Color
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(tint.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        }
+        Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+    }
+}
+
+@Composable
+private fun LabeledSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        swatches.forEach { hex ->
-            val isSel = selected == hex
-            val swatchInteraction = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .vaBouncePress(swatchInteraction, 0.88f)
-                    .clip(CircleShape)
-                    .background(hex?.let { Color(it) } ?: Color.Gray.copy(alpha = 0.35f))
-                    .border(
-                        width = if (isSel) 3.dp else 1.dp,
-                        color = if (isSel) Color.White else Color.Gray,
-                        shape = CircleShape
-                    )
-                    .clickable(
-                        interactionSource = swatchInteraction,
-                        indication = androidx.compose.foundation.LocalIndication.current,
-                        onClick = { onSelect(hex) }
-                    ),
-                contentAlignment = Alignment.Center
+        Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun LabeledSliderRow(
+    label: String,
+    badge: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    accent: Color,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium))
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = accent.copy(alpha = 0.12f)
             ) {
-                if (hex == null) Text(stringResource(R.string.theme_auto), style = MaterialTheme.typography.labelSmall)
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = accent,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
             }
+        }
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            valueRange = valueRange,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            colors = SliderDefaults.colors(
+                thumbColor = accent,
+                activeTrackColor = accent,
+                inactiveTrackColor = accent.copy(alpha = 0.18f)
+            )
+        )
+    }
+}
+
+@Composable
+private fun SegmentedChoiceTile(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    radius: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(radius))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(radius),
+        color = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+        )
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+                color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

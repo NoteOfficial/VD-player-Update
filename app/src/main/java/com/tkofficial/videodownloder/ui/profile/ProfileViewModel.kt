@@ -850,7 +850,19 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // File Manager
+    private var activeFileCategory: MediaCategory? = null
+
+    private fun refreshActiveFileView() {
+        val cat = activeFileCategory
+        if (cat != null) {
+            loadCategoryFiles(cat)
+        } else {
+            loadDirectory(_currentDir.value)
+        }
+    }
+
     fun loadDirectory(dir: File? = null) {
+        activeFileCategory = null
         loadDirJob?.cancel()
         loadDirJob = viewModelScope.launch {
             val targetDir = when {
@@ -871,6 +883,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun loadCategoryFiles(category: MediaCategory?) {
+        activeFileCategory = category
         loadDirJob?.cancel()
         loadDirJob = viewModelScope.launch {
             _fileEntries.value = fileRepo.listByCategory(category, _showHiddenFiles.value)
@@ -879,7 +892,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleHiddenFiles() {
         _showHiddenFiles.value = !_showHiddenFiles.value
-        loadDirectory(_currentDir.value)
+        refreshActiveFileView()
     }
 
     fun createFolder(name: String) {
@@ -894,7 +907,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     fun renameFileEntry(entry: FileEntry, newName: String) {
         viewModelScope.launch {
             if (fileRepo.renameFile(File(entry.path), newName)) {
-                loadDirectory()
+                refreshActiveFileView()
                 _statusMessage.value = locString(R.string.msg_renamed_ok)
             }
         }
@@ -903,8 +916,31 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     fun deleteFileEntries(entries: List<FileEntry>) {
         viewModelScope.launch {
             val count = fileRepo.deleteFiles(entries.map { File(it.path) })
-            loadDirectory()
+            refreshActiveFileView()
             _statusMessage.value = locString(R.string.msg_deleted_count, count)
+        }
+    }
+
+    fun copyOrMoveEntries(entries: List<FileEntry>, move: Boolean) {
+        viewModelScope.launch {
+            val dest = _currentDir.value
+            val count = fileRepo.copyOrMove(entries.map { File(it.path) }, dest, move)
+            activeFileCategory = null
+            loadDirectory(dest)
+            _statusMessage.value = if (move) "Moved $count item(s)" else "Copied $count item(s)"
+        }
+    }
+
+    fun importFileToCurrentDir(uri: Uri) {
+        viewModelScope.launch {
+            val dest = _currentDir.value
+            fileRepo.importUriToDirectory(uri, dest)
+                .onSuccess {
+                    activeFileCategory = null
+                    loadDirectory(dest)
+                    _statusMessage.value = "Imported ${it.name}"
+                }
+                .onFailure { _statusMessage.value = it.localizedMessage ?: "Import failed" }
         }
     }
 
@@ -914,7 +950,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
             val outZip = FormatUtils.resolveUniqueFile(_currentDir.value, safe)
             fileRepo.createZip(entries.map { File(it.path) }, outZip)
                 .onSuccess {
-                    loadDirectory()
+                    refreshActiveFileView()
                     _statusMessage.value = locString(R.string.msg_created_archive, it.name)
                 }
                 .onFailure { _statusMessage.value = it.localizedMessage }
@@ -926,7 +962,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
             val dest = File(_currentDir.value, File(entry.path).nameWithoutExtension)
             fileRepo.extractZip(File(entry.path), dest)
                 .onSuccess {
-                    loadDirectory()
+                    refreshActiveFileView()
                     _statusMessage.value = locString(R.string.msg_extracted_files, it, dest.name)
                 }
                 .onFailure { _statusMessage.value = it.localizedMessage }
@@ -936,8 +972,24 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     fun batchRenameEntries(entries: List<FileEntry>, prefix: String) {
         viewModelScope.launch {
             val count = fileRepo.batchRename(entries.map { File(it.path) }, prefix)
-            loadDirectory()
+            refreshActiveFileView()
             _statusMessage.value = locString(R.string.msg_batch_renamed, count)
+        }
+    }
+
+    fun openFileEntry(entry: FileEntry) {
+        val file = File(entry.path)
+        if (!file.exists() || file.isDirectory) return
+        runCatching {
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            val mime = fileRepo.getFileMimeType(file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(Intent.createChooser(intent, entry.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            _statusMessage.value = "No app found to open ${entry.name}"
         }
     }
 
@@ -945,8 +997,9 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         val file = File(entry.path)
         if (!file.exists()) return
         val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+        val mime = fileRepo.getFileMimeType(file)
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "*/*"
+            type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }

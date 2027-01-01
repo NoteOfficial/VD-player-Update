@@ -48,10 +48,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _detectedMedia = MutableStateFlow<List<DetectedWebMedia>>(emptyList())
     val detectedMedia: StateFlow<List<DetectedWebMedia>> = _detectedMedia.asStateFlow()
 
+    private val _adBlockEnabled = MutableStateFlow(true)
+    val adBlockEnabled: StateFlow<Boolean> = _adBlockEnabled.asStateFlow()
+
+    private val _blockedCount = MutableStateFlow(0)
+    val blockedCount: StateFlow<Int> = _blockedCount.asStateFlow()
+
+    private val _desktopMode = MutableStateFlow(false)
+    val desktopMode: StateFlow<Boolean> = _desktopMode.asStateFlow()
+
     private val tabWebViewStates = mutableMapOf<String, Bundle>()
 
     @Volatile
     var snifferEnabledSnapshot: Boolean = true
+
+    @Volatile
+    var adBlockEnabledSnapshot: Boolean = true
 
     @Volatile
     var activeTabTitleSnapshot: String = "DuckDuckGo"
@@ -73,6 +85,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun toggleAdBlock() {
+        val next = !_adBlockEnabled.value
+        _adBlockEnabled.value = next
+        adBlockEnabledSnapshot = next
+    }
+
+    fun toggleDesktopMode() {
+        _desktopMode.value = !_desktopMode.value
+    }
+
+    fun resetBlockedCount() {
+        _blockedCount.value = 0
+    }
+
+    fun isBlockedTrackerHost(url: String): Boolean {
+        if (!adBlockEnabledSnapshot) return false
+        val host = runCatching { java.net.URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        if (host.isBlank()) return false
+        val matched = TRACKER_HOST_SUFFIXES.any { suffix -> host == suffix || host.endsWith(".$suffix") }
+        if (matched) {
+            _blockedCount.update { it + 1 }
+        }
+        return matched
+    }
+
     fun saveTabWebViewState(tabId: String, webView: WebView) {
         val bundle = Bundle()
         if (webView.saveState(bundle) != null) {
@@ -91,6 +128,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _activeTabIndex.value = _tabs.value.lastIndex
         activeTabTitleSnapshot = newTab.title
         _detectedMedia.value = emptyList()
+        _blockedCount.value = 0
     }
 
     fun selectTab(index: Int) {
@@ -158,11 +196,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun onMediaUrlSniffed(url: String, mimeType: String, pageTitle: String) {
         if (!url.startsWith("https://") && !url.startsWith("http://")) return
+        val low = url.lowercase()
+        if (mimeType.startsWith("image/") &&
+            (low.endsWith(".svg") || low.contains("favicon") || low.contains("sprite") ||
+                low.contains("1x1") || low.contains("emoji") || low.contains("avatar"))
+        ) {
+            return
+        }
         val category = FormatUtils.classifyMimeType(mimeType, url)
         if (category !in setOf(MediaCategory.VIDEO, MediaCategory.AUDIO, MediaCategory.IMAGE)) return
         _detectedMedia.update { current ->
             if (current.any { it.url == url }) current
-            else (current + DetectedWebMedia(url, mimeType, pageTitle, category)).takeLast(25)
+            else (current + DetectedWebMedia(url, mimeType, pageTitle, category)).takeLast(40)
         }
     }
 
@@ -176,5 +221,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         } else {
             "https://duckduckgo.com/?q=${java.net.URLEncoder.encode(trimmed, "UTF-8")}"
         }
+    }
+
+    companion object {
+        private val TRACKER_HOST_SUFFIXES = setOf(
+            "doubleclick.net",
+            "googlesyndication.com",
+            "googleadservices.com",
+            "adservice.google.com",
+            "pagead2.googlesyndication.com",
+            "ads.youtube.com",
+            "scorecardresearch.com",
+            "taboola.com",
+            "outbrain.com",
+            "adnxs.com",
+            "popads.net",
+            "popcash.net",
+            "propellerads.com",
+            "exoclick.com",
+            "moatads.com",
+            "criteo.com",
+            "amazon-adsystem.com",
+            "pubmatic.com",
+            "rubiconproject.com"
+        )
     }
 }

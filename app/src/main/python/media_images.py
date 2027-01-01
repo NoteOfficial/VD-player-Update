@@ -469,27 +469,177 @@ def _extract_youtube_items(url: str) -> Dict:
     return {"title": title, "items": items, "audios": [], "videos": [], "notes": None}
 
 
-def _extract_tiktok_items(url: str, cookie_file: Optional[str]) -> Dict:
+def _resolve_final_url(url: str, cookie_file: Optional[str] = None, timeout: int = 12) -> str:
+    """Resolve short social URLs (vt.tiktok.com, vm.tiktok.com, fb.watch, /share/) safely."""
+    ok, _ = validate_safe_url(url, resolve_dns=True)
+    if not ok:
+        return url
+    jar = _load_cookies(cookie_file)
+    opener = _build_opener(jar)
+    headers = {
+        "User-Agent": MOBILE_ANDROID_UA,
+        "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            final_url = resp.geturl()
+            if final_url and validate_safe_url(final_url, resolve_dns=False)[0]:
+                return final_url
+    except Exception:
+        pass
+    return url
+
+
+def _extract_tiktok_via_tikwm(url: str, timeout: int = 15) -> Dict:
+    """Query public tikwm.com JSON endpoint for TikTok videos (no watermark) and /photo/ slideshows."""
     items: List[Dict] = []
-    audios: List[Dict] = []
     videos: List[Dict] = []
+    audios: List[Dict] = []
     title = "TikTok Media"
-    body = ""
-    for ua in (DESKTOP_CHROME_UA, MOBILE_ANDROID_UA):
-        try:
-            _, body, _ = _fetch_text(url, user_agent=ua, cookie_file=cookie_file, referer="https://www.tiktok.com/")
-            if body:
-                break
-        except Exception:
-            continue
+    try:
+        api_url = f"https://www.tikwm.com/api/?url={urllib.parse.quote(url, safe='')}&hd=1"
+        ok, _ = validate_safe_url(api_url, resolve_dns=False)
+        if not ok:
+            return {"title": title, "items": [], "videos": [], "audios": []}
+        req = urllib.request.Request(
+            api_url,
+            headers={
+                "User-Agent": DESKTOP_CHROME_UA,
+                "Accept": "application/json",
+            },
+            method="GET",
+        )
+        opener = _build_opener(http.cookiejar.CookieJar())
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore")
+        return parse_tikwm_response(raw)
+    except Exception:
+        return {"title": title, "items": items, "videos": videos, "audios": audios}
+
+
+def parse_tikwm_response(raw_json: str) -> Dict:
+    """Pure parser for tikwm.com JSON payload (unit-testable offline)."""
+    out = {"title": "TikTok Media", "items": [], "videos": [], "audios": []}
+    try:
+        payload = json.loads(raw_json)
+    except Exception:
+        return out
+    if not isinstance(payload, dict) or payload.get("code") != 0:
+        return out
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return out
+    desc = str(data.get("title") or "").strip()
+    if desc:
+        out["title"] = desc[:120]
+
+    # Slideshow / photo post images
+    images = data.get("images") or []
     seen_img = set()
+    if isinstance(images, list):
+        for idx, raw_u in enumerate(images, start=1):
+            u = _decode_json_url(str(raw_u or ""))
+            if u.startswith(("https://", "http://")) and u not in seen_img:
+                seen_img.add(u)
+                out["items"].append({
+                    "url": u,
+                    "title": f"Slide {idx}",
+                    "width": 0,
+                    "height": 0,
+                    "type": "image",
+                })
+
+    # Cover image
+    for key, label in (("origin_cover", "HD Cover"), ("cover", "Cover")):
+        cu = _decode_json_url(str(data.get(key) or ""))
+        if cu.startswith(("https://", "http://")) and cu not in seen_img:
+            seen_img.add(cu)
+            out["items"].append({
+                "url": cu,
+                "title": label,
+                "width": 0,
+                "height": 0,
+                "type": "image",
+            })
+            break
+
+    # Videos (HD no-watermark first, then standard no-watermark)
+    seen_vid = set()
+    for key, label, q in (
+        ("hdplay", "HD Video (No Watermark)", "1080p"),
+        ("play", "Video (No Watermark)", "720p"),
+        ("wmplay", "Video (Standard)", "SD"),
+    ):
+        vu = _decode_json_url(str(data.get(key) or ""))
+        if vu.startswith(("https://", "http://")) and vu not in seen_vid:
+            seen_vid.add(vu)
+            size = int(data.get("hd_size") if key == "hdplay" else (data.get("size") or -1))
+            out["videos"].append({
+                "url": vu,
+                "title": label,
+                "quality": q,
+                "ext": "mp4",
+                "size": size if size > 0 else -1,
+            })
+
+    # Audio / music
+    mu = _decode_json_url(str(data.get("music") or ""))
+    if not mu and isinstance(data.get("music_info"), dict):
+        mu = _decode_json_url(str(data["music_info"].get("play") or ""))
+    if mu.startswith(("https://", "http://")):
+        m_title = "TikTok Audio"
+        if isinstance(data.get("music_info"), dict) and data["music_info"].get("title"):
+            m_title = str(data["music_info"]["title"])[:60]
+        out["audios"].append({"url": mu, "title": m_title, "ext": "mp3"})
+
+    return out
+
+
+def _extract_tiktok_items(url: str, cookie_file: Optional[str]) -> Dict:
+    resolved_url = _resolve_final_url(url, cookie_file)
+    tikwm = _extract_tiktok_via_tikwm(resolved_url)
+    if not tikwm["items"] and not tikwm["videos"] and resolved_url != url:
+        tikwm = _extract_tiktok_via_tikwm(url)
+
+    items: List[Dict] = list(tikwm.get("items") or [])
+    audios: List[Dict] = list(tikwm.get("audios") or [])
+    videos: List[Dict] = list(tikwm.get("videos") or [])
+    title = tikwm.get("title") or "TikTok Media"
+
+    # If TikWM already gave us full slideshow images or videos, skip heavy HTML fetch
+    if (("/photo/" in resolved_url.lower() and items) or (videos and items)):
+        return {
+            "title": title,
+            "items": _dedupe_best_res(items),
+            "audios": audios,
+            "videos": videos,
+            "notes": None,
+        }
+
+    body = ""
+    for target in (resolved_url, url):
+        for ua in (DESKTOP_CHROME_UA, MOBILE_ANDROID_UA):
+            try:
+                _, body, _ = _fetch_text(target, user_agent=ua, cookie_file=cookie_file, referer="https://www.tiktok.com/")
+                if body and len(body) > 500:
+                    break
+            except Exception:
+                continue
+        if body and len(body) > 500:
+            break
+
+    seen_img = {i["url"] for i in items}
+    seen_vid = {v["url"] for v in videos}
+    seen_aud = {a["url"] for a in audios}
 
     def walk_json(obj):
         nonlocal title
         if isinstance(obj, dict):
             desc = obj.get("desc")
             if isinstance(desc, str) and desc.strip() and title == "TikTok Media":
-                title = desc.strip()[:100]
+                title = desc.strip()[:120]
             img_post = obj.get("imagePost")
             if isinstance(img_post, dict):
                 for idx, slide in enumerate(img_post.get("images") or [], start=1):
@@ -498,7 +648,7 @@ def _extract_tiktok_items(url: str, cookie_file: Optional[str]) -> Dict:
                     url_list = (slide.get("imageURL") or {}).get("urlList") or []
                     if url_list:
                         u = _decode_json_url(url_list[0])
-                        if u and u not in seen_img:
+                        if u and u.startswith(("https://", "http://")) and u not in seen_img:
                             seen_img.add(u)
                             items.append({
                                 "url": u,
@@ -510,19 +660,29 @@ def _extract_tiktok_items(url: str, cookie_file: Optional[str]) -> Dict:
             music = obj.get("music")
             if isinstance(music, dict) and isinstance(music.get("playUrl"), str):
                 mu = _decode_json_url(music["playUrl"])
-                if mu:
+                if mu and mu.startswith(("https://", "http://")) and mu not in seen_aud:
+                    seen_aud.add(mu)
                     audios.append({"url": mu, "title": str(music.get("title") or "Background Audio"), "ext": "mp3"})
             video = obj.get("video")
             if isinstance(video, dict):
                 cover = video.get("originCover") or video.get("cover")
                 if isinstance(cover, str):
                     cu = _decode_json_url(cover)
-                    if cu and cu not in seen_img:
+                    if cu and cu.startswith(("https://", "http://")) and cu not in seen_img:
                         seen_img.add(cu)
                         items.append({"url": cu, "title": "Video Cover", "width": 0, "height": 0, "type": "image"})
                 play_addr = video.get("playAddr")
                 if isinstance(play_addr, str) and play_addr.startswith("http"):
-                    videos.append({"url": _decode_json_url(play_addr), "title": "TikTok Video", "ext": "mp4"})
+                    vu = _decode_json_url(play_addr)
+                    if vu not in seen_vid:
+                        seen_vid.add(vu)
+                        videos.append({"url": vu, "title": "TikTok Video", "quality": "HD", "ext": "mp4"})
+                download_addr = video.get("downloadAddr")
+                if isinstance(download_addr, str) and download_addr.startswith("http"):
+                    vu = _decode_json_url(download_addr)
+                    if vu not in seen_vid:
+                        seen_vid.add(vu)
+                        videos.append({"url": vu, "title": "TikTok Video (Alt)", "quality": "SD", "ext": "mp4"})
             for v in obj.values():
                 walk_json(v)
         elif isinstance(obj, list):
@@ -538,14 +698,20 @@ def _extract_tiktok_items(url: str, cookie_file: Optional[str]) -> Dict:
                 continue
 
     if not items:
-        items.extend(_extract_meta_images(body, url))
+        items.extend(_extract_meta_images(body, resolved_url))
     if not videos:
-        mv, ma = _extract_meta_videos_and_audios(body, url)
+        mv, ma = _extract_meta_videos_and_audios(body, resolved_url)
         videos.extend(mv)
         if not audios:
             audios.extend(ma)
 
-    return {"title": _extract_html_title(body, title) if title == "TikTok Media" else title, "items": items, "audios": audios, "videos": videos, "notes": None}
+    return {
+        "title": _extract_html_title(body, title) if title == "TikTok Media" and body else title,
+        "items": _dedupe_best_res(items),
+        "audios": audios,
+        "videos": videos,
+        "notes": None,
+    }
 
 
 def _dedupe_best_res(items: List[Dict]) -> List[Dict]:
@@ -563,91 +729,195 @@ def _dedupe_best_res(items: List[Dict]) -> List[Dict]:
     return list(by_key.values())
 
 
+def _is_social_avatar_or_icon(url: str) -> bool:
+    low = url.lower()
+    return any(
+        bad in low
+        for bad in (
+            "s150x150", "s100x100", "p50x50", "p100x100", "s40x40", "s32x32", "s64x64",
+            "profile_pic", "static.cdninstagram", "/rsrc.php/", "emoji.php", ".svg",
+        )
+    )
+
+
 def _extract_instagram_items(url: str, cookie_file: Optional[str]) -> Dict:
+    resolved_url = _resolve_final_url(url, cookie_file)
     items: List[Dict] = []
     videos: List[Dict] = []
+    audios: List[Dict] = []
     title = "Instagram Media"
     notes = None
 
-    m = re.search(r"/(p|reel|tv)/([A-Za-z0-9_-]+)", urllib.parse.urlparse(url).path)
+    m = re.search(r"/(p|reel|reels|tv)/([A-Za-z0-9_-]+)", urllib.parse.urlparse(resolved_url).path)
     probe_urls: List[Tuple[str, str]] = []
     if m:
-        kind, code = m.group(1), m.group(2)
+        kind = "reel" if m.group(1) == "reels" else m.group(1)
+        code = m.group(2)
         probe_urls.append((f"https://www.instagram.com/{kind}/{code}/embed/captioned/", DESKTOP_CHROME_UA))
-    probe_urls.append((url, DESKTOP_CHROME_UA))
-    probe_urls.append((url, CRAWLER_UA))
+        probe_urls.append((f"https://www.instagram.com/{kind}/{code}/embed/", MOBILE_ANDROID_UA))
+        probe_urls.append((f"https://www.instagram.com/{kind}/{code}/?__a=1&__d=dis", MOBILE_ANDROID_UA))
+    probe_urls.append((resolved_url, DESKTOP_CHROME_UA))
+    probe_urls.append((resolved_url, MOBILE_ANDROID_UA))
+    probe_urls.append((resolved_url, CRAWLER_UA))
+
+    seen_vid = set()
+
+    def add_vid(raw: str, label: str = "Instagram Video"):
+        vu = _decode_json_url(raw)
+        if vu.startswith("http") and vu not in seen_vid:
+            seen_vid.add(vu)
+            videos.append({"url": vu, "title": label, "quality": "HD", "ext": "mp4"})
+
+    def add_img(raw: str, label: str = "Instagram Photo", w: int = 0, h: int = 0):
+        u = _decode_json_url(raw)
+        if not u or not u.startswith("http") or ".mp4" in u.lower() or _is_social_avatar_or_icon(u):
+            return
+        items.append({"url": u, "title": label, "width": w, "height": h, "type": "image"})
+
+    def walk_ig_json(obj):
+        if isinstance(obj, dict):
+            if isinstance(obj.get("video_versions"), list) and obj["video_versions"]:
+                best = max(
+                    (x for x in obj["video_versions"] if isinstance(x, dict) and x.get("url")),
+                    key=lambda x: int(x.get("width") or 0) * int(x.get("height") or 0),
+                    default=None,
+                )
+                if best:
+                    add_vid(str(best["url"]), "Instagram Video HD")
+            if isinstance(obj.get("image_versions2"), dict):
+                cands = obj["image_versions2"].get("candidates") or []
+                best_i = max(
+                    (x for x in cands if isinstance(x, dict) and x.get("url")),
+                    key=lambda x: int(x.get("width") or 0) * int(x.get("height") or 0),
+                    default=None,
+                )
+                if best_i:
+                    add_img(str(best_i["url"]), "Instagram Photo", int(best_i.get("width") or 0), int(best_i.get("height") or 0))
+            if isinstance(obj.get("display_url"), str):
+                add_img(obj["display_url"], "Instagram Photo")
+            if isinstance(obj.get("video_url"), str):
+                add_vid(obj["video_url"], "Instagram Video")
+            for v in obj.values():
+                walk_ig_json(v)
+        elif isinstance(obj, list):
+            for el in obj:
+                walk_ig_json(el)
 
     for target, ua in probe_urls:
         try:
             _, body, _ = _fetch_text(target, user_agent=ua, cookie_file=cookie_file, referer="https://www.instagram.com/")
         except Exception:
             continue
+        if not body:
+            continue
+        # Try JSON API response first
+        stripped = body.strip()
+        if stripped.startswith("{"):
+            try:
+                walk_ig_json(json.loads(stripped))
+            except Exception:
+                pass
         title = _extract_html_title(body, title)
-        for pat in (
-            r'"display_url"\s*:\s*"([^"]+)"',
-            r'"url"\s*:\s*"(https?:\\?/\\?/[^"]*cdninstagram\.com[^"]+)"',
-            r'class=["\']EmbeddedMediaImage["\'][^>]+src=["\']([^"\']+)["\']',
-        ):
-            for match in re.finditer(pat, body, flags=re.I):
-                u = _decode_json_url(match.group(1))
-                if not u or ".mp4" in u.lower():
-                    continue
-                items.append({"url": u, "title": "Instagram Photo", "width": 0, "height": 0, "type": "image"})
+        # Extract embedded JSON strings inside embed/captioned HTML
+        for jpat in (r'"display_url"\s*:\s*"([^"]+)"', r'"display_src"\s*:\s*"([^"]+)"', r'class=["\']EmbeddedMediaImage["\'][^>]+src=["\']([^"\']+)["\']'):
+            for match in re.finditer(jpat, body, flags=re.I):
+                add_img(match.group(1), "Instagram Photo")
         for match in re.finditer(r'"video_url"\s*:\s*"([^"]+)"', body, flags=re.I):
-            vu = _decode_json_url(match.group(1))
-            if vu.startswith("http"):
-                videos.append({"url": vu, "title": "Instagram Video", "ext": "mp4"})
-        items.extend(_extract_meta_images(body, target))
-        mv, _ = _extract_meta_videos_and_audios(body, target)
-        videos.extend(mv)
+            add_vid(match.group(1), "Instagram Video")
+        for match in re.finditer(r'"url"\s*:\s*"(https?:\\?/\\?/[^"]*(?:cdninstagram\.com|fbcdn\.net)[^"]+)"', body, flags=re.I):
+            u = _decode_json_url(match.group(1))
+            if ".mp4" in u.lower():
+                add_vid(u, "Instagram Video")
+            else:
+                add_img(u, "Instagram Photo")
+        for im in _extract_meta_images(body, target):
+            if not _is_social_avatar_or_icon(im["url"]):
+                items.append(im)
+        mv, ma = _extract_meta_videos_and_audios(body, target)
+        for v in mv:
+            add_vid(v["url"], v.get("title") or "Instagram Video")
+        audios.extend(ma)
         if items or videos:
             break
 
     deduped = _dedupe_best_res(items)
     if not deduped and not videos:
         notes = "Instagram may require signing in via Cookie Vault for this post."
-    return {"title": title, "items": deduped, "audios": [], "videos": videos, "notes": notes}
+    return {"title": title, "items": deduped, "audios": audios, "videos": videos, "notes": notes}
 
 
 def _extract_facebook_items(url: str, cookie_file: Optional[str]) -> Dict:
+    resolved_url = _resolve_final_url(url, cookie_file)
     items: List[Dict] = []
     videos: List[Dict] = []
     title = "Facebook Media"
     notes = None
+    seen_vid = set()
 
-    for ua in (CRAWLER_UA, DESKTOP_CHROME_UA, MOBILE_ANDROID_UA):
+    def add_vid(raw: str, label: str, q: str):
+        vu = _decode_json_url(raw)
+        if vu.startswith("http") and vu not in seen_vid:
+            seen_vid.add(vu)
+            videos.append({"url": vu, "title": label, "quality": q, "ext": "mp4"})
+
+    def add_img(raw: str, label: str = "Facebook Photo"):
+        u = _decode_json_url(raw)
+        if not u or not u.startswith("http") or ".mp4" in u.lower() or _is_social_avatar_or_icon(u):
+            return
+        items.append({"url": u, "title": label, "width": 0, "height": 0, "type": "image"})
+
+    # Build www + m + mbasic probe targets
+    targets: List[Tuple[str, str]] = [
+        (resolved_url, CRAWLER_UA),
+        (resolved_url, DESKTOP_CHROME_UA),
+        (resolved_url, MOBILE_ANDROID_UA),
+    ]
+    parsed = urllib.parse.urlparse(resolved_url)
+    host = (parsed.hostname or "").lower()
+    if "facebook.com" in host:
+        mbasic = urllib.parse.urlunparse(parsed._replace(netloc="mbasic.facebook.com"))
+        mobile_fb = urllib.parse.urlunparse(parsed._replace(netloc="m.facebook.com"))
+        targets.append((mobile_fb, MOBILE_ANDROID_UA))
+        targets.append((mbasic, MOBILE_ANDROID_UA))
+
+    for target_url, ua in targets:
         try:
-            _, body, final_url = _fetch_text(url, user_agent=ua, cookie_file=cookie_file, referer="https://www.facebook.com/")
+            _, body, final_url = _fetch_text(target_url, user_agent=ua, cookie_file=cookie_file, referer="https://www.facebook.com/")
         except Exception:
+            continue
+        if not body:
             continue
         if "/login/" in final_url.lower() and not items and not videos:
             notes = "AUTH_REQUIRED: This Facebook post requires signing in via Cookie Vault."
 
         title = _extract_html_title(body, title)
         for pat in (
-            r'"(?:photo_image|image)"\s*:\s*\{[^{}]*"uri"\s*:\s*"([^"]+)"',
+            r'"(?:photo_image|image|viewer_image|preferred_thumbnail)"\s*:\s*\{[^{}]*"uri"\s*:\s*"([^"]+)"',
+            r'"full_size_url"\s*:\s*"([^"]+)"',
             r'"(https?:\\?/\\?/scontent[^"]*fbcdn\.net[^"]+)"',
         ):
             for match in re.finditer(pat, body, flags=re.I):
-                u = _decode_json_url(match.group(1))
-                if not u or ".mp4" in u.lower():
-                    continue
-                items.append({"url": u, "title": "Facebook Photo", "width": 0, "height": 0, "type": "image"})
+                add_img(match.group(1), "Facebook Photo")
 
-        for vpat, label in (
-            (r'"browser_native_hd_url"\s*:\s*"([^"]+)"', "HD Video"),
-            (r'"playable_url_quality_hd"\s*:\s*"([^"]+)"', "HD Video"),
-            (r'"browser_native_sd_url"\s*:\s*"([^"]+)"', "SD Video"),
-            (r'"playable_url"\s*:\s*"([^"]+)"', "SD Video"),
+        for vpat, label, q in (
+            (r'"browser_native_hd_url"\s*:\s*"([^"]+)"', "HD Video", "1080p"),
+            (r'"playable_url_quality_hd"\s*:\s*"([^"]+)"', "HD Video", "1080p"),
+            (r'"hd_src_no_ratelimit"\s*:\s*"([^"]+)"', "HD Video", "720p"),
+            (r'"hd_src"\s*:\s*"([^"]+)"', "HD Video", "720p"),
+            (r'"browser_native_sd_url"\s*:\s*"([^"]+)"', "SD Video", "SD"),
+            (r'"playable_url"\s*:\s*"([^"]+)"', "SD Video", "SD"),
+            (r'"sd_src_no_ratelimit"\s*:\s*"([^"]+)"', "SD Video", "SD"),
+            (r'"sd_src"\s*:\s*"([^"]+)"', "SD Video", "SD"),
         ):
             for match in re.finditer(vpat, body, flags=re.I):
-                vu = _decode_json_url(match.group(1))
-                if vu.startswith("http"):
-                    videos.append({"url": vu, "title": label, "ext": "mp4"})
+                add_vid(match.group(1), label, q)
 
-        items.extend(_extract_meta_images(body, final_url))
+        for im in _extract_meta_images(body, final_url):
+            if not _is_social_avatar_or_icon(im["url"]):
+                items.append(im)
         mv, _ = _extract_meta_videos_and_audios(body, final_url)
-        videos.extend(mv)
+        for v in mv:
+            add_vid(v["url"], v.get("title") or "Facebook Video", "SD")
         if items or videos:
             notes = None
             break
@@ -691,9 +961,10 @@ def download_binary_url(
     out_path: str,
     referer: Optional[str] = None,
     cookie_file: Optional[str] = None,
-    timeout: int = 25,
+    timeout: int = 30,
+    custom_ua: Optional[str] = None,
 ) -> str:
-    """3-profile fallback binary downloader with verified certifi TLS for social CDN media."""
+    """Multi-profile fallback binary downloader with verified certifi TLS for social CDN & InnerTube streams."""
     clean_url = _decode_json_url(url)
     ok, reason = validate_safe_url(clean_url, resolve_dns=True)
     if not ok:
@@ -703,11 +974,14 @@ def download_binary_url(
     host = (urllib.parse.urlparse(clean_url).hostname or "").lower()
     eff_referer = referer or _infer_referer(clean_url)
 
-    profiles = [
+    profiles = []
+    if custom_ua:
+        profiles.append(("CUSTOM_CLIENT_UA", custom_ua, "*/*", eff_referer))
+    profiles.extend([
         ("BROWSER_WITH_REFERER", DESKTOP_CHROME_UA, "*/*", eff_referer),
         ("MOBILE_WITH_REFERER", MOBILE_ANDROID_UA, "*/*", eff_referer),
         ("DESKTOP_NO_REFERER", DESKTOP_CHROME_UA, "*/*", ""),
-    ]
+    ])
     if any(k in host for k in ("fbcdn", "fbsbx", "instagram", "cdninstagram")):
         profiles.append(("CRAWLER_SOCIAL", CRAWLER_UA, "*/*", ""))
 
@@ -739,7 +1013,7 @@ def download_binary_url(
                 bytes_written = 0
                 with open(out_path, "wb") as f:
                     while True:
-                        chunk = resp.read(64 * 1024)
+                        chunk = resp.read(128 * 1024)
                         if not chunk:
                             break
                         f.write(chunk)

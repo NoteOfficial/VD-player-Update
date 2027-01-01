@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -18,6 +19,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,24 +47,35 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -71,19 +84,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.R
 import com.tkofficial.videodownloder.core.LocaleHelper
+import com.tkofficial.videodownloder.engine.HybridExtractionEngine
+import com.tkofficial.videodownloder.models.MediaCategory
 import com.tkofficial.videodownloder.ui.components.PulsingRippleLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
@@ -92,6 +113,16 @@ import com.tkofficial.videodownloder.ui.components.VaStatusChip
 import com.tkofficial.videodownloder.ui.components.VaTextButton
 import com.tkofficial.videodownloder.ui.themes.LocalVaTokens
 import kotlinx.coroutines.launch
+import java.io.ByteArrayInputStream
+
+private val SPEED_DIAL_SITES = listOf(
+    "YouTube" to "https://m.youtube.com",
+    "TikTok" to "https://www.tiktok.com",
+    "Instagram" to "https://www.instagram.com",
+    "Facebook" to "https://m.facebook.com",
+    "DuckDuckGo" to "https://duckduckgo.com",
+    "Wikipedia" to "https://en.m.wikipedia.org"
+)
 
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
@@ -111,22 +142,37 @@ fun BrowserScreen(
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
     val detectedMedia by viewModel.detectedMedia.collectAsStateWithLifecycle()
+    val adBlockEnabled by viewModel.adBlockEnabled.collectAsStateWithLifecycle()
+    val blockedCount by viewModel.blockedCount.collectAsStateWithLifecycle()
+    val desktopMode by viewModel.desktopMode.collectAsStateWithLifecycle()
 
     val currentTab = tabs.getOrElse(activeIdx) { tabs.first() }
     var addressText by remember(currentTab.id, currentTab.url) { mutableStateOf(currentTab.url) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var webViewInitError by remember { mutableStateOf<String?>(null) }
     var webCanGoBack by remember { mutableStateOf(false) }
-    val latestTabId by androidx.compose.runtime.rememberUpdatedState(currentTab.id)
-    val latestAllowHttp by androidx.compose.runtime.rememberUpdatedState(settings.allowCleartextHttp)
-    val latestJsEnabled by androidx.compose.runtime.rememberUpdatedState(settings.browserJavaScriptEnabled)
+
+    var showFindBar by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var showSpeedDial by remember { mutableStateOf(true) }
+
+    val latestTabId by rememberUpdatedState(currentTab.id)
+    val latestAllowHttp by rememberUpdatedState(settings.allowCleartextHttp)
+    val latestJsEnabled by rememberUpdatedState(settings.browserJavaScriptEnabled)
+    val latestDesktopMode by rememberUpdatedState(desktopMode)
 
     LaunchedEffect(settings.browserMediaSnifferEnabled) {
         viewModel.snifferEnabledSnapshot = settings.browserMediaSnifferEnabled
     }
 
-    BackHandler(enabled = webCanGoBack) {
-        webViewRef?.goBack()
+    BackHandler(enabled = showFindBar || webCanGoBack) {
+        if (showFindBar) {
+            showFindBar = false
+            findQuery = ""
+            webViewRef?.clearMatches()
+        } else {
+            webViewRef?.goBack()
+        }
     }
 
     var showMenu by remember { mutableStateOf(false) }
@@ -134,8 +180,17 @@ fun BrowserScreen(
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showDetectedSheet by remember { mutableStateOf(false) }
+    var detectedFilter by remember { mutableStateOf<MediaCategory?>(null) }
 
     val isBookmarked = bookmarks.any { it.url == currentTab.url }
+    val isHttps = currentTab.url.startsWith("https://", ignoreCase = true)
+
+    fun navigateTo(raw: String) {
+        val normalized = viewModel.normalizeInputToUrl(raw, settings.browserHomeUrl)
+        viewModel.updateActiveTab(url = normalized)
+        showSpeedDial = false
+        webViewRef?.loadUrl(normalized)
+    }
 
     LaunchedEffect(currentTab.id) {
         val wv = webViewRef ?: return@LaunchedEffect
@@ -148,9 +203,7 @@ fun BrowserScreen(
 
     DisposableEffect(currentTab.id) {
         onDispose {
-            webViewRef?.let { wv ->
-                viewModel.saveTabWebViewState(currentTab.id, wv)
-            }
+            webViewRef?.let { wv -> viewModel.saveTabWebViewState(currentTab.id, wv) }
         }
     }
 
@@ -170,7 +223,7 @@ fun BrowserScreen(
             .fillMaxSize()
             .background(tokens.background)
     ) {
-        // Address Bar Row
+        // Address Bar Row with HTTPS Lock + Clear + Bookmark + Tabs + Menu
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -184,32 +237,41 @@ fun BrowserScreen(
                 modifier = Modifier.weight(1f).testTag("browser_url_input"),
                 placeholder = { Text(stringResource(R.string.browser_url_hint)) },
                 singleLine = true,
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (isHttps) Icons.Rounded.Lock else Icons.Rounded.WarningAmber,
+                        contentDescription = if (isHttps) "Secure HTTPS" else "Insecure HTTP",
+                        tint = if (isHttps) tokens.success else tokens.warning,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(
-                    onGo = {
-                        val normalized = viewModel.normalizeInputToUrl(addressText, settings.browserHomeUrl)
-                        viewModel.updateActiveTab(url = normalized)
-                        webViewRef?.loadUrl(normalized)
-                    }
-                ),
+                keyboardActions = KeyboardActions(onGo = { navigateTo(addressText) }),
                 shape = RoundedCornerShape(tokens.smallRadius),
                 trailingIcon = {
-                    VaIconButton(onClick = {
-                        viewModel.toggleBookmark(currentTab.title, currentTab.url)
-                    }) {
-                        Icon(
-                            if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                            contentDescription = stringResource(R.string.browser_bookmarks),
-                            tint = if (isBookmarked) tokens.primaryAccent else tokens.iconTint
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (addressText.isNotEmpty() && addressText != currentTab.url) {
+                            VaIconButton(onClick = { addressText = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear URL", modifier = Modifier.size(18.dp))
+                            }
+                        } else {
+                            VaIconButton(onClick = { viewModel.toggleBookmark(currentTab.title, currentTab.url) }) {
+                                Icon(
+                                    if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                    contentDescription = stringResource(R.string.browser_bookmarks),
+                                    tint = if (isBookmarked) tokens.primaryAccent else tokens.iconTint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
             VaIconButton(onClick = { showTabsDialog = true }, modifier = Modifier.size(48.dp)) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Tab, contentDescription = stringResource(R.string.browser_tabs), tint = tokens.iconTint)
-                    Text(tabs.size.toString(), style = MaterialTheme.typography.labelSmall)
+                    Text(tabs.size.toString(), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                 }
             }
             Box {
@@ -223,6 +285,42 @@ fun BrowserScreen(
                         onClick = {
                             showMenu = false
                             onSendToDownloader(currentTab.url)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (desktopMode) "Mobile Site" else "Desktop Site") },
+                        leadingIcon = {
+                            Icon(if (desktopMode) Icons.Rounded.PhoneAndroid else Icons.Rounded.DesktopWindows, contentDescription = null)
+                        },
+                        onClick = {
+                            showMenu = false
+                            viewModel.toggleDesktopMode()
+                            webViewRef?.let { wv ->
+                                wv.settings.userAgentString = if (!desktopMode) HybridExtractionEngine.DESKTOP_UA else HybridExtractionEngine.MOBILE_UA
+                                wv.reload()
+                            }
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Ad Block: ${if (adBlockEnabled) "ON ($blockedCount)" else "OFF"}") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = if (adBlockEnabled) tokens.success else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        onClick = {
+                            viewModel.toggleAdBlock()
+                            showMenu = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Find in Page") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            showFindBar = !showFindBar
                         }
                     )
                     DropdownMenuItem(
@@ -272,32 +370,107 @@ fun BrowserScreen(
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
                         onClick = {
                             showMenu = false
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentTab.url))) }
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Clear Browsing Data") },
+                        leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = tokens.danger) },
+                        onClick = {
+                            showMenu = false
+                            viewModel.clearHistory()
+                            viewModel.resetBlockedCount()
                             runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentTab.url)))
+                                webViewRef?.clearCache(true)
+                                webViewRef?.clearHistory()
+                                CookieManager.getInstance().removeAllCookies(null)
                             }
+                            scope.launch { snackbarHostState.showSnackbar("Cleared browsing data") }
                         }
                     )
                 }
             }
         }
 
+        // Quick-Access Speed Dial Strip
+        AnimatedVisibility(visible = showSpeedDial) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(tokens.cardSurface)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SPEED_DIAL_SITES.forEach { (label, siteUrl) ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = tokens.elevatedSurface,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { navigateTo(siteUrl) }
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                if (adBlockEnabled && blockedCount > 0) {
+                    VaStatusChip("Blocked $blockedCount", tokens.success)
+                }
+            }
+        }
+
+        // Real Find-in-Page Bar
+        AnimatedVisibility(visible = showFindBar) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(tokens.elevatedSurface)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                OutlinedTextField(
+                    value = findQuery,
+                    onValueChange = { q ->
+                        findQuery = q
+                        if (q.isNotBlank()) webViewRef?.findAllAsync(q) else webViewRef?.clearMatches()
+                    },
+                    placeholder = { Text("Find in page…") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                VaIconButton(onClick = { webViewRef?.findNext(false) }) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous match")
+                }
+                VaIconButton(onClick = { webViewRef?.findNext(true) }) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next match")
+                }
+                VaIconButton(onClick = {
+                    showFindBar = false
+                    findQuery = ""
+                    webViewRef?.clearMatches()
+                }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close find bar")
+                }
+            }
+        }
+
         if (currentTab.isLoading && currentTab.progress in 1..99) {
             Row(
-                modifier = Modifier.fillMaxWidth().background(tokens.cardSurface).padding(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().background(tokens.cardSurface).padding(horizontal = 10.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PulsingRippleLoader(size = 24.dp)
+                PulsingRippleLoader(size = 20.dp)
                 LinearProgressIndicator(
                     progress = { currentTab.progress / 100f },
-                    modifier = Modifier.weight(1f).height(4.dp),
+                    modifier = Modifier.weight(1f).height(3.dp),
                     color = tokens.primaryAccent
                 )
-                Text(
-                    text = "${currentTab.progress}%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = tokens.primaryAccent
-                )
+                Text("${currentTab.progress}%", style = MaterialTheme.typography.labelSmall, color = tokens.primaryAccent)
             }
         }
 
@@ -310,11 +483,7 @@ fun BrowserScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Text(
-                        text = wvErr,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.danger
-                    )
+                    Text(wvErr, style = MaterialTheme.typography.bodyMedium, color = tokens.danger)
                     Spacer(Modifier.height(12.dp))
                     VaButton(onClick = { onSendToDownloader(currentTab.url) }) {
                         Text(stringResource(R.string.browser_send_to_dl))
@@ -344,11 +513,14 @@ fun BrowserScreen(
                                     }
                                     useWideViewPort = true
                                     loadWithOverviewMode = true
+                                    setSupportZoom(true)
+                                    builtInZoomControls = true
+                                    displayZoomControls = false
+                                    userAgentString = if (latestDesktopMode) HybridExtractionEngine.DESKTOP_UA else HybridExtractionEngine.MOBILE_UA
                                 }
 
                                 webChromeClient = object : WebChromeClient() {
                                     private var lastProgress = -1
-
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         if (newProgress == 0 || newProgress == 100 || kotlin.math.abs(newProgress - lastProgress) >= 5) {
                                             lastProgress = newProgress
@@ -357,15 +529,14 @@ fun BrowserScreen(
                                     }
 
                                     override fun onReceivedTitle(view: WebView?, title: String?) {
-                                        if (!title.isNullOrBlank()) {
-                                            viewModel.updateActiveTab(title = title)
-                                        }
+                                        if (!title.isNullOrBlank()) viewModel.updateActiveTab(title = title)
                                     }
                                 }
 
                                 webViewClient = object : WebViewClient() {
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                                         viewModel.clearDetectedMedia()
+                                        viewModel.resetBlockedCount()
                                         webCanGoBack = view?.canGoBack() == true
                                     }
 
@@ -377,9 +548,7 @@ fun BrowserScreen(
                                             scheme == "http" -> !latestAllowHttp
                                             scheme in setOf("javascript", "file", "content", "data", "about") -> true
                                             else -> {
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, reqUri))
-                                                }
+                                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, reqUri)) }
                                                 true
                                             }
                                         }
@@ -396,11 +565,18 @@ fun BrowserScreen(
                                             view?.evaluateJavascript(
                                                 """
                                                 (function() {
-                                                    var urls = [];
+                                                    var out = [];
                                                     document.querySelectorAll('video,video source,audio,audio source').forEach(function(el) {
-                                                        if (el.src && el.src.startsWith('http')) urls.push(el.src);
+                                                        var s = el.currentSrc || el.src;
+                                                        if (s && s.indexOf('http') === 0) out.push({u:s, k:el.tagName==='AUDIO'?'a':'v'});
                                                     });
-                                                    return JSON.stringify(urls);
+                                                    document.querySelectorAll('img').forEach(function(img) {
+                                                        var s = img.currentSrc || img.src;
+                                                        if (s && s.indexOf('http') === 0 && img.naturalWidth >= 240 && img.naturalHeight >= 240) {
+                                                            out.push({u:s, k:'i'});
+                                                        }
+                                                    });
+                                                    return JSON.stringify(out.slice(0, 40));
                                                 })();
                                                 """.trimIndent()
                                             ) { raw ->
@@ -409,12 +585,18 @@ fun BrowserScreen(
                                                         ?: return@runCatching
                                                     val arr = org.json.JSONArray(unwrapped)
                                                     for (i in 0 until arr.length()) {
-                                                        val foundUrl = arr.optString(i).trim()
+                                                        val obj = arr.optJSONObject(i) ?: continue
+                                                        val foundUrl = obj.optString("u").trim()
+                                                        val kind = obj.optString("k")
                                                         if (foundUrl.startsWith("http", ignoreCase = true)) {
-                                                            val mime = if (foundUrl.contains(".mp3", true) || foundUrl.contains(".m4a", true)) {
-                                                                "audio/mpeg"
-                                                            } else {
-                                                                "video/mp4"
+                                                            val mime = when (kind) {
+                                                                "a" -> "audio/mpeg"
+                                                                "i" -> "image/jpeg"
+                                                                else -> if (foundUrl.contains(".mp3", true) || foundUrl.contains(".m4a", true)) {
+                                                                    "audio/mpeg"
+                                                                } else {
+                                                                    "video/mp4"
+                                                                }
                                                             }
                                                             viewModel.onMediaUrlSniffed(foundUrl, mime, pageTitle)
                                                         }
@@ -425,24 +607,25 @@ fun BrowserScreen(
                                     }
 
                                     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                                        val reqUrl = request?.url?.toString().orEmpty()
+                                        if (reqUrl.isNotBlank() && viewModel.isBlockedTrackerHost(reqUrl)) {
+                                            return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                                        }
                                         runCatching {
-                                            if (viewModel.snifferEnabledSnapshot) {
-                                                val reqUrl = request?.url?.toString()
-                                                if (!reqUrl.isNullOrBlank()) {
-                                                    val qIdx = reqUrl.indexOf('?')
-                                                    val cleanEnd = if (qIdx >= 0) qIdx else reqUrl.length
-                                                    val detectedMime = when {
-                                                        reqUrl.regionMatches(cleanEnd - 4, ".mp4", 0, 4, ignoreCase = true) ||
-                                                            reqUrl.regionMatches(cleanEnd - 4, ".m4v", 0, 4, ignoreCase = true) -> "video/mp4"
-                                                        reqUrl.regionMatches(cleanEnd - 5, ".webm", 0, 5, ignoreCase = true) -> "video/webm"
-                                                        reqUrl.regionMatches(cleanEnd - 4, ".mp3", 0, 4, ignoreCase = true) -> "audio/mpeg"
-                                                        reqUrl.regionMatches(cleanEnd - 4, ".m4a", 0, 4, ignoreCase = true) -> "audio/mp4"
-                                                        reqUrl.regionMatches(cleanEnd - 4, ".ogg", 0, 4, ignoreCase = true) -> "audio/ogg"
-                                                        else -> null
-                                                    }
-                                                    if (detectedMime != null) {
-                                                        viewModel.onMediaUrlSniffed(reqUrl, detectedMime, viewModel.activeTabTitleSnapshot)
-                                                    }
+                                            if (viewModel.snifferEnabledSnapshot && reqUrl.isNotBlank()) {
+                                                val qIdx = reqUrl.indexOf('?')
+                                                val cleanEnd = if (qIdx >= 0) qIdx else reqUrl.length
+                                                val detectedMime = when {
+                                                    cleanEnd > 4 && (reqUrl.regionMatches(cleanEnd - 4, ".mp4", 0, 4, true) ||
+                                                        reqUrl.regionMatches(cleanEnd - 4, ".m4v", 0, 4, true)) -> "video/mp4"
+                                                    cleanEnd > 5 && reqUrl.regionMatches(cleanEnd - 5, ".webm", 0, 5, true) -> "video/webm"
+                                                    cleanEnd > 4 && reqUrl.regionMatches(cleanEnd - 4, ".mp3", 0, 4, true) -> "audio/mpeg"
+                                                    cleanEnd > 4 && reqUrl.regionMatches(cleanEnd - 4, ".m4a", 0, 4, true) -> "audio/mp4"
+                                                    cleanEnd > 4 && reqUrl.regionMatches(cleanEnd - 4, ".ogg", 0, 4, true) -> "audio/ogg"
+                                                    else -> null
+                                                }
+                                                if (detectedMime != null) {
+                                                    viewModel.onMediaUrlSniffed(reqUrl, detectedMime, viewModel.activeTabTitleSnapshot)
                                                 }
                                             }
                                         }
@@ -451,9 +634,7 @@ fun BrowserScreen(
                                 }
 
                                 val restored = viewModel.restoreTabWebViewState(currentTab.id, this)
-                                if (!restored) {
-                                    loadUrl(currentTab.url)
-                                }
+                                if (!restored) loadUrl(currentTab.url)
                                 webViewRef = this
                             }
                         }.getOrElse { ex ->
@@ -462,8 +643,14 @@ fun BrowserScreen(
                         }
                     },
                     update = { wv ->
-                        if (wv is WebView && wv.settings.javaScriptEnabled != latestJsEnabled) {
-                            wv.settings.javaScriptEnabled = latestJsEnabled
+                        if (wv is WebView) {
+                            if (wv.settings.javaScriptEnabled != latestJsEnabled) {
+                                wv.settings.javaScriptEnabled = latestJsEnabled
+                            }
+                            val desiredUa = if (latestDesktopMode) HybridExtractionEngine.DESKTOP_UA else HybridExtractionEngine.MOBILE_UA
+                            if (wv.settings.userAgentString != desiredUa) {
+                                wv.settings.userAgentString = desiredUa
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxSize()
@@ -480,12 +667,12 @@ fun BrowserScreen(
                     icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
                     text = { Text(stringResource(R.string.browser_media_found, detectedMedia.size)) },
                     containerColor = tokens.primaryAccent,
-                    contentColor = androidx.compose.ui.graphics.Color.White
+                    contentColor = Color.White
                 )
             }
         }
 
-        // Browser Navigation Toolbar
+        // Bottom Browser Navigation Toolbar (48.dp touch targets)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -500,10 +687,17 @@ fun BrowserScreen(
             VaIconButton(onClick = { if (webViewRef?.canGoForward() == true) webViewRef?.goForward() }) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = stringResource(R.string.browser_forward), tint = tokens.iconTint)
             }
-            VaIconButton(onClick = { webViewRef?.reload() }) {
-                Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.browser_refresh), tint = tokens.iconTint)
+            VaIconButton(onClick = {
+                if (currentTab.isLoading) webViewRef?.stopLoading() else webViewRef?.reload()
+            }) {
+                Icon(
+                    if (currentTab.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                    contentDescription = if (currentTab.isLoading) "Stop loading" else stringResource(R.string.browser_refresh),
+                    tint = tokens.iconTint
+                )
             }
             VaIconButton(onClick = {
+                showSpeedDial = !showSpeedDial
                 viewModel.updateActiveTab(url = settings.browserHomeUrl)
                 webViewRef?.loadUrl(settings.browserHomeUrl)
             }) {
@@ -515,21 +709,52 @@ fun BrowserScreen(
         }
     }
 
-    // Detected Media Sheet
+    // Upgraded Detected Media Sheet (Video / Audio / Photo filter tabs + image thumbnails!)
     if (showDetectedSheet) {
+        val displayed = remember(detectedMedia, detectedFilter) {
+            if (detectedFilter == null) detectedMedia else detectedMedia.filter { it.category == detectedFilter }
+        }
         ModalBottomSheet(
             onDismissRequest = { showDetectedSheet = false },
             containerColor = tokens.cardSurface
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(stringResource(R.string.browser_detected_media_title, detectedMedia.size), style = MaterialTheme.typography.titleLarge)
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(stringResource(R.string.browser_detected_media_title, detectedMedia.size), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                Spacer(Modifier.height(8.dp))
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = detectedFilter == null, onClick = { detectedFilter = null }, label = { Text("All (${detectedMedia.size})") })
+                    FilterChip(
+                        selected = detectedFilter == MediaCategory.VIDEO,
+                        onClick = { detectedFilter = MediaCategory.VIDEO },
+                        label = { Text("Video (${detectedMedia.count { it.category == MediaCategory.VIDEO }})") }
+                    )
+                    FilterChip(
+                        selected = detectedFilter == MediaCategory.AUDIO,
+                        onClick = { detectedFilter = MediaCategory.AUDIO },
+                        label = { Text("Audio (${detectedMedia.count { it.category == MediaCategory.AUDIO }})") }
+                    )
+                    FilterChip(
+                        selected = detectedFilter == MediaCategory.IMAGE,
+                        onClick = { detectedFilter = MediaCategory.IMAGE },
+                        label = { Text("Photos (${detectedMedia.count { it.category == MediaCategory.IMAGE }})") }
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.height(280.dp)) {
-                    items(detectedMedia, key = { it.url }, contentType = { "detected_media" }) { media ->
-                        VaCard(contentPadding = PaddingValues(12.dp)) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.height(300.dp)) {
+                    items(displayed, key = { it.url }, contentType = { "detected_media" }) { media ->
+                        VaCard(contentPadding = PaddingValues(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (media.category == MediaCategory.IMAGE) {
+                                    AsyncImage(
+                                        model = media.url,
+                                        contentDescription = media.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(tokens.elevatedSurface)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(media.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(media.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(media.url, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Spacer(Modifier.height(4.dp))
                                     VaStatusChip(media.mimeType, tokens.tertiaryAccent)
@@ -545,6 +770,7 @@ fun BrowserScreen(
                         }
                     }
                 }
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
@@ -598,34 +824,45 @@ fun BrowserScreen(
         )
     }
 
-    // Bookmarks Dialog
+    // Bookmarks Dialog with search
     if (showBookmarksDialog) {
+        var bmSearch by remember { mutableStateOf("") }
+        val filteredBm = bookmarks.filter { bmSearch.isBlank() || it.title.contains(bmSearch, true) || it.url.contains(bmSearch, true) }
         AlertDialog(
             onDismissRequest = { showBookmarksDialog = false },
             title = { Text(stringResource(R.string.browser_bookmarks)) },
             text = {
-                LazyColumn(modifier = Modifier.height(260.dp)) {
-                    if (bookmarks.isEmpty()) {
-                        item { Text(stringResource(R.string.browser_no_bookmarks)) }
-                    } else {
-                        items(bookmarks, key = { it.id }, contentType = { "bookmark" }) { bm ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.updateActiveTab(url = bm.url)
-                                        webViewRef?.loadUrl(bm.url)
-                                        showBookmarksDialog = false
+                Column {
+                    OutlinedTextField(
+                        value = bmSearch,
+                        onValueChange = { bmSearch = it },
+                        placeholder = { Text("Search bookmarks…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyColumn(modifier = Modifier.height(220.dp)) {
+                        if (filteredBm.isEmpty()) {
+                            item { Text(stringResource(R.string.browser_no_bookmarks)) }
+                        } else {
+                            items(filteredBm, key = { it.id }, contentType = { "bookmark" }) { bm ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            navigateTo(bm.url)
+                                            showBookmarksDialog = false
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(bm.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(bm.url, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(bm.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(bm.url, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                VaIconButton(onClick = { viewModel.toggleBookmark(bm.title, bm.url) }, animatePress = false) {
-                                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.vp_remove))
+                                    VaIconButton(onClick = { viewModel.toggleBookmark(bm.title, bm.url) }, animatePress = false) {
+                                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.vp_remove))
+                                    }
                                 }
                             }
                         }
@@ -636,29 +873,40 @@ fun BrowserScreen(
         )
     }
 
-    // History Dialog
+    // History Dialog with search
     if (showHistoryDialog) {
+        var histSearch by remember { mutableStateOf("") }
+        val filteredHist = history.filter { histSearch.isBlank() || it.title.contains(histSearch, true) || it.url.contains(histSearch, true) }
         AlertDialog(
             onDismissRequest = { showHistoryDialog = false },
             title = { Text(stringResource(R.string.browser_history)) },
             text = {
-                LazyColumn(modifier = Modifier.height(260.dp)) {
-                    if (history.isEmpty()) {
-                        item { Text(stringResource(R.string.browser_no_history)) }
-                    } else {
-                        items(history, key = { it.id }, contentType = { "history" }) { entry ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.updateActiveTab(url = entry.url)
-                                        webViewRef?.loadUrl(entry.url)
-                                        showHistoryDialog = false
-                                    }
-                                    .padding(vertical = 6.dp)
-                            ) {
-                                Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(entry.url, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column {
+                    OutlinedTextField(
+                        value = histSearch,
+                        onValueChange = { histSearch = it },
+                        placeholder = { Text("Search history…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyColumn(modifier = Modifier.height(220.dp)) {
+                        if (filteredHist.isEmpty()) {
+                            item { Text(stringResource(R.string.browser_no_history)) }
+                        } else {
+                            items(filteredHist, key = { it.id }, contentType = { "history" }) { entry ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            navigateTo(entry.url)
+                                            showHistoryDialog = false
+                                        }
+                                        .padding(vertical = 6.dp)
+                                ) {
+                                    Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(entry.url, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }

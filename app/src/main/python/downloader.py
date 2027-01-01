@@ -12,6 +12,7 @@ import re
 import tempfile
 import time
 import urllib.parse
+import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
@@ -55,6 +56,54 @@ YOUTUBE_CLIENT_PROFILES: List[Optional[List[str]]] = [
     ["ios"],
     ["android"],
     ["web_safari"],
+]
+
+# Direct YouTube InnerTube player API clients (fallback when yt-dlp fails in Chaquopy)
+INNERTUBE_CLIENTS: List[Dict[str, Any]] = [
+    {
+        "name": "ANDROID_VR",
+        "clientName": "ANDROID_VR",
+        "clientVersion": "1.60.19",
+        "androidSdkVersion": 34,
+        "osName": "Android",
+        "osVersion": "14",
+        "userAgent": "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 14; en_US; Quest 3; Build/UP1A.231005.007)",
+        "clientId": "28",
+    },
+    {
+        "name": "IOS",
+        "clientName": "IOS",
+        "clientVersion": "19.29.1",
+        "deviceModel": "iPhone16,2",
+        "osName": "iPhone",
+        "osVersion": "17.5.1.21F90",
+        "userAgent": "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)",
+        "clientId": "5",
+    },
+    {
+        "name": "ANDROID",
+        "clientName": "ANDROID",
+        "clientVersion": "19.29.37",
+        "androidSdkVersion": 34,
+        "osName": "Android",
+        "osVersion": "14",
+        "userAgent": "com.google.android.youtube/19.29.37 (Linux; U; Android 14; en_US) gzip",
+        "clientId": "3",
+    },
+    {
+        "name": "MWEB",
+        "clientName": "MWEB",
+        "clientVersion": "2.20240726.01.00",
+        "userAgent": media_images.MOBILE_ANDROID_UA,
+        "clientId": "2",
+    },
+    {
+        "name": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+        "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+        "clientVersion": "2.0",
+        "userAgent": "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36",
+        "clientId": "85",
+    },
 ]
 
 _SENSITIVE_QUERY_KEYS = ("token", "sig", "signature", "key", "api_key", "expires", "e", "oh", "oe")
@@ -381,18 +430,356 @@ def _extract_with_ydl(url: str, cookie_file: Optional[str]) -> Dict[str, Any]:
     return {}
 
 
+def _is_social_host(url: str) -> bool:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    return any(k in host for k in ("tiktok.com", "instagram.com", "facebook.com", "fb.watch", "fb.com"))
+
+
+def parse_innertube_player_json(
+    raw_json: str,
+    client_ua: str = "",
+) -> Dict[str, Any]:
+    """Pure offline-testable parser for YouTube youtubei/v1/player responses."""
+    try:
+        data = json.loads(raw_json)
+    except Exception:
+        return {"ok": False, "formats": [], "title": "", "thumbnailUrl": "", "durationMs": 0}
+    if not isinstance(data, dict):
+        return {"ok": False, "formats": [], "title": "", "thumbnailUrl": "", "durationMs": 0}
+
+    playability = data.get("playabilityStatus") or {}
+    status = str(playability.get("status") or "").upper()
+    if status and status not in ("OK", "LIVE_STREAM_OFFLINE"):
+        return {
+            "ok": False,
+            "error": str(playability.get("reason") or f"Playability: {status}"),
+            "formats": [],
+        }
+
+    vd = data.get("videoDetails") or {}
+    title = str(vd.get("title") or "").strip()
+    duration_ms = int(vd.get("lengthSeconds") or 0) * 1000
+    thumbs = ((vd.get("thumbnail") or {}).get("thumbnails")) or []
+    best_thumb = ""
+    best_t_score = -1
+    for t in thumbs:
+        if isinstance(t, dict) and str(t.get("url") or "").startswith(("https://", "http://")):
+            sc = int(t.get("width") or 0) * int(t.get("height") or 0)
+            if sc > best_t_score:
+                best_t_score = sc
+                best_thumb = str(t["url"])
+
+    streaming = data.get("streamingData") or {}
+    prog_raw = streaming.get("formats") or []
+    adap_raw = streaming.get("adaptiveFormats") or []
+
+    formats: List[Dict[str, Any]] = []
+    seen_keys = set()
+
+    # Pick best direct AAC/M4A audio stream for adaptive video muxing
+    best_aac_url = ""
+    best_aac_br = -1
+    best_aac_size = -1
+    audio_entries: List[Dict[str, Any]] = []
+
+    for f in adap_raw:
+        if not isinstance(f, dict):
+            continue
+        fu = str(f.get("url") or "").strip()
+        if not fu.startswith(("https://", "http://")):
+            continue
+        mime_full = str(f.get("mimeType") or "")
+        mime_base = mime_full.split(";", 1)[0].strip().lower()
+        bitrate = int(f.get("bitrate") or f.get("averageBitrate") or 0)
+        try:
+            clen = int(f.get("contentLength") or -1)
+        except Exception:
+            clen = -1
+        if mime_base.startswith("audio/"):
+            is_aac = "mp4" in mime_base or "mp4a" in mime_full.lower() or "aac" in mime_full.lower()
+            if is_aac and bitrate > best_aac_br:
+                best_aac_br = bitrate
+                best_aac_url = fu
+                best_aac_size = clen
+            audio_entries.append({
+                "url": fu,
+                "mime": "audio/mp4" if is_aac else mime_base,
+                "ext": "m4a" if is_aac else ("webm" if "webm" in mime_base else "mp3"),
+                "abr": max(0, bitrate // 1000),
+                "size": clen,
+                "itag": str(f.get("itag") or ""),
+            })
+
+    # Progressive MP4 streams (video + audio already combined)
+    for f in prog_raw:
+        if not isinstance(f, dict):
+            continue
+        fu = str(f.get("url") or "").strip()
+        if not fu.startswith(("https://", "http://")):
+            continue
+        mime_full = str(f.get("mimeType") or "video/mp4")
+        mime_base = mime_full.split(";", 1)[0].strip().lower()
+        height = int(f.get("height") or 0)
+        quality = _quality_display_name(height) if height > 0 else str(f.get("qualityLabel") or "HD")
+        try:
+            clen = int(f.get("contentLength") or -1)
+        except Exception:
+            clen = -1
+        key = ("video_prog", quality, height)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        formats.append({
+            "id": f"it_direct::{f.get('itag') or quality}",
+            "label": f"{quality} • Ready",
+            "quality": quality,
+            "ext": "mp4" if "mp4" in mime_base else "webm",
+            "mimeType": mime_base or "video/mp4",
+            "estimatedBytes": clen,
+            "requiresMerge": False,
+            "directUrl": fu,
+            "audioDirectUrl": "",
+            "userAgent": client_ua,
+            "height": height,
+            "tbr": float(int(f.get("bitrate") or 0) / 1000.0),
+            "mediaKind": "video",
+        })
+
+    # Adaptive H.264/HEVC MP4 video streams paired with best AAC/M4A audio (remuxed by MediaMuxerProcessor)
+    if best_aac_url:
+        for f in adap_raw:
+            if not isinstance(f, dict):
+                continue
+            fu = str(f.get("url") or "").strip()
+            if not fu.startswith(("https://", "http://")):
+                continue
+            mime_full = str(f.get("mimeType") or "")
+            mime_base = mime_full.split(";", 1)[0].strip().lower()
+            if not mime_base.startswith("video/mp4"):
+                continue
+            codecs = mime_full.lower()
+            if not any(c in codecs for c in ("avc1", "h264", "hvc1", "hev1", "mp4v")):
+                continue
+            height = int(f.get("height") or 0)
+            if height <= 0:
+                continue
+            quality = _quality_display_name(height)
+            key = ("video_mux", quality, height)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            try:
+                v_clen = int(f.get("contentLength") or -1)
+            except Exception:
+                v_clen = -1
+            est_total = (v_clen + best_aac_size) if (v_clen > 0 and best_aac_size > 0) else v_clen
+            formats.append({
+                "id": f"it_mux::{f.get('itag') or quality}",
+                "label": f"{quality} • HD Audio",
+                "quality": quality,
+                "ext": "mp4",
+                "mimeType": "video/mp4",
+                "estimatedBytes": est_total,
+                "requiresMerge": True,
+                "directUrl": fu,
+                "audioDirectUrl": best_aac_url,
+                "userAgent": client_ua,
+                "height": height,
+                "tbr": float(int(f.get("bitrate") or 0) / 1000.0),
+                "mediaKind": "video",
+            })
+
+    # Audio-only streams
+    audio_entries.sort(key=lambda x: (0 if x["ext"] == "m4a" else 1, -x["abr"]))
+    for a in audio_entries[:3]:
+        q_label = f"Audio {a['abr']}kbps" if a["abr"] > 0 else "Audio"
+        key = ("audio", q_label, a["ext"])
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        formats.append({
+            "id": f"it_direct::{a['itag'] or 'audio'}",
+            "label": f"{q_label} • {a['ext'].upper()}",
+            "quality": q_label,
+            "ext": a["ext"],
+            "mimeType": a["mime"],
+            "estimatedBytes": a["size"],
+            "requiresMerge": False,
+            "directUrl": a["url"],
+            "audioDirectUrl": "",
+            "userAgent": client_ua,
+            "height": 0,
+            "tbr": float(a["abr"]),
+            "mediaKind": "audio",
+        })
+
+    # Sort: highest resolution video with audio first, then audio
+    def _it_sort(item: Dict[str, Any]):
+        if item["mediaKind"] == "video":
+            return (0 if not item["requiresMerge"] else 1, -int(item["height"] or 0), -float(item["tbr"] or 0.0))
+        return (2, 0, -float(item["tbr"] or 0.0))
+
+    formats.sort(key=_it_sort)
+    has_video = any(f["mediaKind"] == "video" for f in formats)
+    return {
+        "ok": has_video or bool(formats),
+        "hasVideo": has_video,
+        "title": title,
+        "thumbnailUrl": best_thumb,
+        "durationMs": duration_ms,
+        "formats": formats,
+    }
+
+
+def _extract_youtube_innertube(url: str, cookie_file: Optional[str] = None) -> Dict[str, Any]:
+    video_id = media_images._extract_youtube_id(url)
+    if not video_id:
+        return {"ok": False, "error": "Not a YouTube video URL", "formats": []}
+
+    jar = media_images._load_cookies(cookie_file)
+    opener = media_images._build_opener(jar)
+    api_url = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+    last_err = "YouTube player streams unavailable"
+
+    best_parsed: Optional[Dict[str, Any]] = None
+    best_score = -1
+
+    for prof in INNERTUBE_CLIENTS:
+        try:
+            ctx: Dict[str, Any] = {
+                "clientName": prof["clientName"],
+                "clientVersion": prof["clientVersion"],
+                "hl": "en",
+                "gl": "US",
+            }
+            for opt_key in ("androidSdkVersion", "osName", "osVersion", "deviceModel"):
+                if opt_key in prof:
+                    ctx[opt_key] = prof[opt_key]
+            payload_obj: Dict[str, Any] = {
+                "videoId": video_id,
+                "context": {"client": ctx},
+                "contentCheckOk": True,
+                "racyCheckOk": True,
+            }
+            if prof["name"] == "TVHTML5_SIMPLY_EMBEDDED_PLAYER":
+                payload_obj["context"]["thirdParty"] = {"embedUrl": "https://www.youtube.com/"}
+            body_bytes = json.dumps(payload_obj).encode("utf-8")
+            headers = {
+                "Content-Type": "application/json",
+                "User-Agent": prof["userAgent"],
+                "X-YouTube-Client-Name": prof["clientId"],
+                "X-YouTube-Client-Version": prof["clientVersion"],
+                "Origin": "https://www.youtube.com",
+                "Referer": "https://www.youtube.com/",
+                "Accept-Language": "en-US,en;q=0.9",
+            }
+            ch = media_images._cookie_header_for_url("https://www.youtube.com/", jar)
+            if ch:
+                headers["Cookie"] = ch
+            req = urllib.request.Request(api_url, data=body_bytes, headers=headers, method="POST")
+            with opener.open(req, timeout=18) as resp:
+                raw_text = resp.read().decode("utf-8", errors="ignore")
+            parsed = parse_innertube_player_json(raw_text, client_ua=prof["userAgent"])
+            if not parsed.get("ok") or not parsed.get("formats"):
+                if parsed.get("error"):
+                    last_err = str(parsed["error"])
+                continue
+            fmts = parsed["formats"]
+            has_v = parsed.get("hasVideo", False)
+            max_h = max((int(x.get("height") or 0) for x in fmts if x.get("mediaKind") == "video"), default=0)
+            score = (10000 if has_v else 0) + max_h + len(fmts) * 5
+            if score > best_score:
+                best_score = score
+                best_parsed = parsed
+            # Stop immediately if we already have >= 720p video with audio
+            if has_v and max_h >= 720:
+                return best_parsed
+        except Exception as exc:
+            last_err = mask_sensitive(str(exc))
+            continue
+
+    if best_parsed is not None:
+        return best_parsed
+    return {"ok": False, "error": last_err, "formats": []}
+
+
+def _append_gallery_items_to_formats(formats: List[Dict[str, Any]], gallery_items: List[Dict[str, Any]]) -> None:
+    existing_ids = {f["id"] for f in formats}
+    for idx, im in enumerate(gallery_items[:16], start=1):
+        iu = str(im.get("url") or "").strip()
+        if not iu or not iu.startswith(("https://", "http://")):
+            continue
+        fid = f"img::{iu}"
+        if fid in existing_ids:
+            continue
+        existing_ids.add(fid)
+        w = int(im.get("width") or 0)
+        h = int(im.get("height") or 0)
+        q_label = f"{w}x{h}" if w > 0 and h > 0 else "HD"
+        formats.append({
+            "id": fid,
+            "label": im.get("title") or f"Photo {idx}",
+            "quality": q_label,
+            "ext": "jpg",
+            "mimeType": "image/jpeg",
+            "estimatedBytes": -1,
+            "requiresMerge": False,
+            "directUrl": iu,
+            "height": h,
+            "tbr": 0.0,
+            "mediaKind": "image",
+        })
+
+
+def _append_innertube_response(url: str, yt_it: Dict[str, Any], cookie_file: Optional[str]) -> str:
+    formats = list(yt_it.get("formats") or [])
+    gallery_items: List[Dict[str, Any]] = []
+    thumb = str(yt_it.get("thumbnailUrl") or "")
+    try:
+        yt_data = media_images.extract_media_items(url, cookie_file)
+        gallery_items.extend(yt_data.get("items") or [])
+        if not thumb and gallery_items:
+            thumb = str(gallery_items[0].get("url") or "")
+    except Exception:
+        pass
+    if thumb and not gallery_items:
+        gallery_items.append({"url": thumb, "title": "Thumbnail HD", "width": 0, "height": 0, "type": "image"})
+    _append_gallery_items_to_formats(formats, gallery_items)
+    return json.dumps({
+        "ok": True,
+        "title": sanitize_filename(str(yt_it.get("title") or "YouTube Video"), max_len=120),
+        "sourceUrl": url,
+        "platform": "YouTube",
+        "thumbnailUrl": thumb,
+        "durationMs": int(yt_it.get("durationMs") or 0),
+        "formats": formats,
+        "galleryItems": gallery_items,
+        "engine": "CHAQUOPY_INNERTUBE",
+    })
+
+
 def fetch_info(url: str, cookie_file: Optional[str] = None) -> str:
     """Extract video/audio formats and gallery items as JSON string."""
     ok, reason = media_images.validate_safe_url(url, resolve_dns=True)
     if not ok:
         return json.dumps({"ok": False, "errorCode": "INVALID_URL", "error": reason})
 
+    is_youtube = bool(media_images._extract_youtube_id(url))
+
     if yt_dlp is None:
+        if is_youtube:
+            yt_it = _extract_youtube_innertube(url, cookie_file)
+            if yt_it.get("ok") and yt_it.get("formats"):
+                return _append_innertube_response(url, yt_it, cookie_file)
         return _fallback_media_images(url, cookie_file, "ENGINE_OUTDATED", "yt-dlp runtime unavailable")
 
     try:
         info = _extract_with_ydl(url, cookie_file)
         if not info:
+            if is_youtube:
+                yt_it = _extract_youtube_innertube(url, cookie_file)
+                if yt_it.get("ok") and yt_it.get("formats"):
+                    return _append_innertube_response(url, yt_it, cookie_file)
             return _fallback_media_images(url, cookie_file, "FORMAT_UNAVAILABLE", "No media found")
         if info.get("entries"):
             first = next((e for e in info["entries"] if e), None)
@@ -402,47 +789,69 @@ def fetch_info(url: str, cookie_file: Optional[str] = None) -> str:
         title = sanitize_filename(str(info.get("title") or "VD Player Media"), max_len=120)
         thumb = _best_thumbnail(info)
         formats = _build_format_list(info)
-        gallery_items: List[Dict[str, Any]] = []
+        has_real_video = any(
+            f.get("mediaKind") == "video" and (bool(f.get("directUrl")) or f.get("id") != PROGRESSIVE_FALLBACK_SELECTOR)
+            for f in formats
+        )
 
-        if media_images._extract_youtube_id(url):
+        # If yt-dlp returned no usable video formats for YouTube, try direct InnerTube player API
+        if is_youtube and not has_real_video:
+            yt_it = _extract_youtube_innertube(url, cookie_file)
+            if yt_it.get("ok") and yt_it.get("formats"):
+                return _append_innertube_response(url, yt_it, cookie_file)
+
+        gallery_items: List[Dict[str, Any]] = []
+        if is_youtube:
             yt_data = media_images.extract_media_items(url, cookie_file)
             gallery_items.extend(yt_data.get("items") or [])
-        elif thumb:
+        elif _is_social_host(url):
+            try:
+                soc_data = media_images.extract_media_items(url, cookie_file)
+                gallery_items.extend(soc_data.get("items") or [])
+                if not any(f.get("mediaKind") == "video" for f in formats):
+                    for idx, v in enumerate(soc_data.get("videos") or []):
+                        formats.append({
+                            "id": f"direct_url::{v['url']}",
+                            "label": v.get("title") or f"Video {idx + 1}",
+                            "quality": v.get("quality") or ("HD" if "hd" in (v.get("title") or "").lower() else "SD"),
+                            "ext": v.get("ext") or "mp4",
+                            "mimeType": "video/mp4",
+                            "estimatedBytes": int(v.get("size") or -1),
+                            "requiresMerge": False,
+                            "directUrl": v["url"],
+                            "height": 0,
+                            "tbr": 0.0,
+                            "mediaKind": "video",
+                        })
+                if not any(f.get("mediaKind") == "audio" for f in formats):
+                    for idx, a in enumerate(soc_data.get("audios") or []):
+                        formats.append({
+                            "id": f"direct_url::{a['url']}",
+                            "label": a.get("title") or f"Audio {idx + 1}",
+                            "quality": "Audio",
+                            "ext": a.get("ext") or "mp3",
+                            "mimeType": "audio/mpeg",
+                            "estimatedBytes": -1,
+                            "requiresMerge": False,
+                            "directUrl": a["url"],
+                            "height": 0,
+                            "tbr": 0.0,
+                            "mediaKind": "audio",
+                        })
+            except Exception:
+                pass
+        if not gallery_items and thumb:
             gallery_items.append({"url": thumb, "title": "Cover", "width": 0, "height": 0, "type": "image"})
 
         # Ensure gallery/thumbnail photos are also directly downloadable in the Pictures tab
-        existing_ids = {f["id"] for f in formats}
-        for idx, im in enumerate(gallery_items[:12], start=1):
-            iu = str(im.get("url") or "").strip()
-            if not iu or not iu.startswith(("https://", "http://")):
-                continue
-            fid = f"img::{iu}"
-            if fid in existing_ids:
-                continue
-            existing_ids.add(fid)
-            w = int(im.get("width") or 0)
-            h = int(im.get("height") or 0)
-            q_label = f"{w}x{h}" if w > 0 and h > 0 else "HD"
-            formats.append({
-                "id": fid,
-                "label": im.get("title") or f"Photo {idx}",
-                "quality": q_label,
-                "ext": "jpg",
-                "mimeType": "image/jpeg",
-                "estimatedBytes": -1,
-                "requiresMerge": False,
-                "directUrl": iu,
-                "height": h,
-                "tbr": 0.0,
-                "mediaKind": "image",
-            })
+        _append_gallery_items_to_formats(formats, gallery_items)
 
         return json.dumps({
             "ok": True,
             "title": title,
             "sourceUrl": url,
             "platform": str(info.get("extractor_key") or urllib.parse.urlparse(url).hostname or "Web"),
-            "thumbnailUrl": thumb,
+            "thumbnailUrl": thumb or (gallery_items[0]["url"] if gallery_items else ""),
             "durationMs": int(float(info.get("duration") or 0) * 1000) if info.get("duration") else 0,
             "formats": formats,
             "galleryItems": gallery_items,
@@ -451,12 +860,35 @@ def fetch_info(url: str, cookie_file: Optional[str] = None) -> str:
     except Exception as exc:
         safe_err = mask_sensitive(str(exc))
         code = classify_error(safe_err)
-        if code in ("INVALID_URL", "DRM_PROTECTED"):
+        if code == "DRM_PROTECTED":
             return json.dumps({"ok": False, "errorCode": code, "error": safe_err})
+        # For YouTube links, ALWAYS try InnerTube before giving up (never return thumbnail-only success!)
+        if is_youtube:
+            yt_it = _extract_youtube_innertube(url, cookie_file)
+            if yt_it.get("ok") and yt_it.get("formats"):
+                return _append_innertube_response(url, yt_it, cookie_file)
+            return json.dumps({
+                "ok": False,
+                "errorCode": "FORMAT_UNAVAILABLE",
+                "error": f"YouTube video stream could not be extracted ({yt_it.get('error') or safe_err}). Try updating cookies or retry.",
+            })
+        # For TikTok /photo/, Instagram, Facebook & web pages, yt-dlp often raises "Unsupported URL"
+        # which maps to INVALID_URL — ALWAYS fall through to media_images!
         return _fallback_media_images(url, cookie_file, code, safe_err)
 
 
 def _fallback_media_images(url: str, cookie_file: Optional[str], err_code: str, err_msg: str) -> str:
+    # NEVER return thumbnail-only success for a YouTube video link
+    if media_images._extract_youtube_id(url):
+        yt_it = _extract_youtube_innertube(url, cookie_file)
+        if yt_it.get("ok") and yt_it.get("formats"):
+            return _append_innertube_response(url, yt_it, cookie_file)
+        return json.dumps({
+            "ok": False,
+            "errorCode": "FORMAT_UNAVAILABLE",
+            "error": f"YouTube video stream unavailable ({yt_it.get('error') or err_msg}).",
+        })
+
     img_data = media_images.extract_media_items(url, cookie_file)
     items = img_data.get("items") or []
     videos = img_data.get("videos") or []
@@ -469,10 +901,10 @@ def _fallback_media_images(url: str, cookie_file: Optional[str], err_code: str, 
         formats.append({
             "id": f"direct_url::{v['url']}",
             "label": v.get("title") or f"Video {idx + 1}",
-            "quality": "HD" if "hd" in (v.get("title") or "").lower() else "SD",
+            "quality": v.get("quality") or ("HD" if "hd" in (v.get("title") or "").lower() else "SD"),
             "ext": v.get("ext") or "mp4",
             "mimeType": "video/mp4",
-            "estimatedBytes": -1,
+            "estimatedBytes": int(v.get("size") or -1),
             "requiresMerge": False,
             "directUrl": v["url"],
             "height": 0,
@@ -493,20 +925,7 @@ def _fallback_media_images(url: str, cookie_file: Optional[str], err_code: str, 
             "tbr": 0.0,
             "mediaKind": "audio",
         })
-    for idx, im in enumerate(items[:12], start=1):
-        formats.append({
-            "id": f"img::{im['url']}",
-            "label": im.get("title") or f"Photo {idx}",
-            "quality": f"{im['width']}x{im['height']}" if im.get("width") and im.get("height") else "Photo",
-            "ext": "jpg",
-            "mimeType": "image/jpeg",
-            "estimatedBytes": -1,
-            "requiresMerge": False,
-            "directUrl": im["url"],
-            "height": int(im.get("height") or 0),
-            "tbr": 0.0,
-            "mediaKind": "image",
-        })
+    _append_gallery_items_to_formats(formats, items)
     return json.dumps({
         "ok": True,
         "title": sanitize_filename(str(img_data.get("title") or "VD Player Media"), max_len=120),
@@ -844,5 +1263,12 @@ def download_image_fallback(
     out_path: str,
     referer: Optional[str] = None,
     cookie_file: Optional[str] = None,
+    custom_ua: Optional[str] = None,
 ) -> str:
-    return media_images.download_binary_url(url, out_path, referer=referer, cookie_file=cookie_file)
+    return media_images.download_binary_url(
+        url,
+        out_path,
+        referer=referer,
+        cookie_file=cookie_file,
+        custom_ua=custom_ua,
+    )

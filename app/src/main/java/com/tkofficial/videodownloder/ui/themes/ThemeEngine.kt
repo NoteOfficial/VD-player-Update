@@ -15,10 +15,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,16 +31,16 @@ import com.tkofficial.videodownloder.models.ThemeConfig
 import com.tkofficial.videodownloder.models.ThemePreset
 
 val DisplayFontFamily = FontFamily(
-    Font(R.font.space_grotesk, FontWeight.Normal),
-    Font(R.font.space_grotesk, FontWeight.Medium),
-    Font(R.font.space_grotesk, FontWeight.SemiBold),
-    Font(R.font.space_grotesk, FontWeight.Bold)
+    Font(R.font.outfit, FontWeight.Normal),
+    Font(R.font.outfit, FontWeight.Medium),
+    Font(R.font.outfit, FontWeight.SemiBold),
+    Font(R.font.outfit, FontWeight.Bold)
 )
 val BodyFontFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
+    Font(R.font.inter, FontWeight.Normal),
+    Font(R.font.inter, FontWeight.Medium),
+    Font(R.font.inter, FontWeight.SemiBold),
+    Font(R.font.inter, FontWeight.Bold)
 )
 val MonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal),
@@ -87,23 +89,23 @@ data class VaTokens(
 
 val LocalVaTokens = staticCompositionLocalOf {
     VaTokens(
-        isDark = true,
-        primaryAccent = Color(0xFF4D8EFF),
-        secondaryAccent = Color(0xFF7957FF),
-        tertiaryAccent = Color(0xFF27D7FF),
-        background = Color(0xFF0A0F1E),
-        cardSurface = Color(0xFF131C33),
-        elevatedSurface = Color(0xFF1C2847),
-        iconTint = Color(0xFF27D7FF),
-        borderSubtle = Color(0x4D4D8EFF),
-        glowColor = Color(0xFF27D7FF),
-        success = Color(0xFF22C55E),
-        warning = Color(0xFFF59E0B),
-        danger = Color(0xFFEF4444),
+        isDark = false,
+        primaryAccent = Color(0xFF2563EB),
+        secondaryAccent = Color(0xFF6366F1),
+        tertiaryAccent = Color(0xFF0EA5E9),
+        background = Color(0xFFF6F8FC),
+        cardSurface = Color(0xFFFFFFFF),
+        elevatedSurface = Color(0xFFEEF2F9),
+        iconTint = Color(0xFF2563EB),
+        borderSubtle = Color(0x2E2563EB),
+        glowColor = Color(0xFF0EA5E9),
+        success = Color(0xFF16A34A),
+        warning = Color(0xFFD97706),
+        danger = Color(0xFFDC2626),
         cardRadius = 20.dp,
         smallRadius = 14.dp,
-        glowIntensity = 0.55f,
-        shadowIntensity = 0.45f,
+        glowIntensity = 0.35f,
+        shadowIntensity = 0.35f,
         enableGradients = true,
         animDurationMs = 220,
         reduceMotion = false,
@@ -140,15 +142,15 @@ private fun paletteForPreset(preset: ThemePreset): PresetPalette = when (preset)
     )
     ThemePreset.LIGHT -> PresetPalette(
         isDark = false,
-        primary = Color(0xFF286BFF),
-        secondary = Color(0xFF6D4AFF),
+        primary = Color(0xFF2563EB),
+        secondary = Color(0xFF6366F1),
         tertiary = Color(0xFF0EA5E9),
-        background = Color(0xFFF4F7FC),
+        background = Color(0xFFF6F8FC),
         card = Color(0xFFFFFFFF),
-        elevated = Color(0xFFEAF0FA),
+        elevated = Color(0xFFEEF2F9),
         onBg = Color(0xFF0F172A),
-        onCard = Color(0xFF1E293B),
-        icon = Color(0xFF286BFF)
+        onCard = Color(0xFF0F172A),
+        icon = Color(0xFF2563EB)
     )
     ThemePreset.AMOLED -> PresetPalette(
         isDark = true,
@@ -236,7 +238,7 @@ fun DownloaderVaTheme(
     val preset = if (config.followSystem) {
         if (sysDark) ThemePreset.DARK else ThemePreset.LIGHT
     } else {
-        runCatching { ThemePreset.valueOf(config.preset) }.getOrDefault(ThemePreset.DARK)
+        runCatching { ThemePreset.valueOf(config.preset) }.getOrDefault(ThemePreset.LIGHT)
     }
 
     val base = paletteForPreset(preset)
@@ -325,54 +327,84 @@ fun DownloaderVaTheme(
         }
     }
 
-    val fs = config.fontScale.coerceIn(0.85f, 1.35f)
+    val fs = config.fontScale.coerceIn(0.85f, 1.20f)
     val typography = remember(fs) {
         Typography(
+            displayLarge = TextStyle(
+                fontFamily = DisplayFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = (28f * fs).sp,
+                lineHeight = (34f * fs).sp,
+                letterSpacing = (-0.5).sp
+            ),
             headlineLarge = TextStyle(
                 fontFamily = DisplayFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = (26f * fs).sp,
-                lineHeight = (32f * fs).sp
+                fontSize = (22f * fs).sp,
+                lineHeight = (27f * fs).sp,
+                letterSpacing = (-0.3).sp
             ),
             headlineMedium = TextStyle(
                 fontFamily = DisplayFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = (21f * fs).sp,
-                lineHeight = (27f * fs).sp
+                fontSize = (18f * fs).sp,
+                lineHeight = (23f * fs).sp,
+                letterSpacing = (-0.2).sp
             ),
             titleLarge = TextStyle(
                 fontFamily = DisplayFontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = (18f * fs).sp,
-                lineHeight = (24f * fs).sp
+                fontSize = (15.5f * fs).sp,
+                lineHeight = (21f * fs).sp,
+                letterSpacing = (-0.1).sp
             ),
             titleMedium = TextStyle(
                 fontFamily = BodyFontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = (15.5f * fs).sp,
-                lineHeight = (21f * fs).sp
+                fontSize = (13.5f * fs).sp,
+                lineHeight = (18.5f * fs).sp
+            ),
+            titleSmall = TextStyle(
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = (12.5f * fs).sp,
+                lineHeight = (17f * fs).sp
             ),
             bodyLarge = TextStyle(
                 fontFamily = BodyFontFamily,
                 fontWeight = FontWeight.Normal,
-                fontSize = (15f * fs).sp,
-                lineHeight = (21f * fs).sp
+                fontSize = (13f * fs).sp,
+                lineHeight = (18.5f * fs).sp
             ),
             bodyMedium = TextStyle(
                 fontFamily = BodyFontFamily,
                 fontWeight = FontWeight.Normal,
-                fontSize = (13.5f * fs).sp,
-                lineHeight = (19f * fs).sp
+                fontSize = (12f * fs).sp,
+                lineHeight = (17f * fs).sp
+            ),
+            bodySmall = TextStyle(
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = (11f * fs).sp,
+                lineHeight = (15f * fs).sp
             ),
             labelLarge = TextStyle(
                 fontFamily = BodyFontFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = (13.5f * fs).sp
+                fontSize = (12f * fs).sp,
+                lineHeight = (16f * fs).sp
+            ),
+            labelMedium = TextStyle(
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = (11f * fs).sp,
+                lineHeight = (14.5f * fs).sp
             ),
             labelSmall = TextStyle(
                 fontFamily = MonoFontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = (11f * fs).sp
+                fontSize = (10f * fs).sp,
+                lineHeight = (13f * fs).sp
             )
         )
     }
@@ -385,7 +417,17 @@ fun DownloaderVaTheme(
         )
     }
 
-    CompositionLocalProvider(LocalVaTokens provides tokens) {
+    // Lock system fontScale to 1f so text renders identically sized across all phones,
+    // while Theme Studio's own fontScale slider (0.85..1.20) remains fully responsive.
+    val currentDensity = LocalDensity.current
+    val lockedDensity = remember(currentDensity.density) {
+        Density(density = currentDensity.density, fontScale = 1f)
+    }
+
+    CompositionLocalProvider(
+        LocalDensity provides lockedDensity,
+        LocalVaTokens provides tokens
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = typography,
@@ -393,4 +435,25 @@ fun DownloaderVaTheme(
             content = content
         )
     }
+}
+
+data class PresetSwatchPreview(
+    val isDark: Boolean,
+    val primary: Color,
+    val secondary: Color,
+    val tertiary: Color,
+    val background: Color,
+    val card: Color
+)
+
+fun previewPaletteForPreset(preset: ThemePreset): PresetSwatchPreview {
+    val p = paletteForPreset(preset)
+    return PresetSwatchPreview(
+        isDark = p.isDark,
+        primary = p.primary,
+        secondary = p.secondary,
+        tertiary = p.tertiary,
+        background = p.background,
+        card = p.card
+    )
 }

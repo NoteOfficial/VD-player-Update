@@ -206,7 +206,7 @@ data class AudioEqState(
 
 @Serializable
 data class ThemeConfig(
-    val preset: String = ThemePreset.DARK.name,
+    val preset: String = ThemePreset.LIGHT.name,
     val followSystem: Boolean = false,
     val customAccentHex: Long? = null,
     val customBackgroundHex: Long? = null,

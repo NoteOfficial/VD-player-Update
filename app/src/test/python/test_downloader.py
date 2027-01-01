@@ -103,6 +103,114 @@ class DownloaderTest(unittest.TestCase):
         self.assertIsNone(profiles[0])
         self.assertEqual(downloader._client_profiles_for_url("https://example.com/video.mp4"), [None])
 
+    def test_parse_innertube_player_json_progressive_mux_and_audio(self):
+        import json
+
+        payload = {
+            "playabilityStatus": {"status": "OK"},
+            "videoDetails": {
+                "title": "Demo Video",
+                "lengthSeconds": "120",
+                "thumbnail": {
+                    "thumbnails": [
+                        {"url": "https://i.ytimg.com/vi/abc/hqdefault.jpg", "width": 480, "height": 360},
+                        {"url": "https://i.ytimg.com/vi/abc/maxresdefault.jpg", "width": 1280, "height": 720},
+                    ]
+                },
+            },
+            "streamingData": {
+                "formats": [
+                    {
+                        "itag": 18,
+                        "url": "https://rr1.googlevideo.com/prog360.mp4",
+                        "mimeType": 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+                        "height": 360,
+                        "bitrate": 500000,
+                        "contentLength": "5000000",
+                    }
+                ],
+                "adaptiveFormats": [
+                    {
+                        "itag": 137,
+                        "url": "https://rr1.googlevideo.com/video1080.mp4",
+                        "mimeType": 'video/mp4; codecs="avc1.640028"',
+                        "height": 1080,
+                        "bitrate": 2500000,
+                        "contentLength": "25000000",
+                    },
+                    {
+                        "itag": 140,
+                        "url": "https://rr1.googlevideo.com/audio128.m4a",
+                        "mimeType": 'audio/mp4; codecs="mp4a.40.2"',
+                        "bitrate": 128000,
+                        "contentLength": "2000000",
+                    },
+                ],
+            },
+        }
+        parsed = downloader.parse_innertube_player_json(json.dumps(payload), client_ua="TestUA/1.0")
+        self.assertTrue(parsed["ok"])
+        self.assertEqual(parsed["title"], "Demo Video")
+        self.assertEqual(parsed["durationMs"], 120000)
+        self.assertEqual(parsed["thumbnailUrl"], "https://i.ytimg.com/vi/abc/maxresdefault.jpg")
+        ids = [f["id"] for f in parsed["formats"]]
+        self.assertTrue(any(i.startswith("it_direct::18") for i in ids))
+        self.assertTrue(any(i.startswith("it_mux::137") for i in ids))
+        mux_fmt = next(f for f in parsed["formats"] if f["id"].startswith("it_mux::137"))
+        self.assertTrue(mux_fmt["requiresMerge"])
+        self.assertEqual(mux_fmt["audioDirectUrl"], "https://rr1.googlevideo.com/audio128.m4a")
+        self.assertEqual(mux_fmt["userAgent"], "TestUA/1.0")
+        self.assertTrue(any(f["mediaKind"] == "audio" for f in parsed["formats"]))
+
+    def test_parse_innertube_player_json_rejects_unplayable(self):
+        import json
+
+        payload = {"playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in required"}}
+        parsed = downloader.parse_innertube_player_json(json.dumps(payload))
+        self.assertFalse(parsed["ok"])
+        self.assertIn("Sign in", parsed.get("error", ""))
+
+    def test_youtube_fallback_never_returns_thumbnail_only(self):
+        import json
+        from unittest import mock
+
+        with mock.patch.object(
+            downloader,
+            "_extract_youtube_innertube",
+            return_value={"ok": False, "error": "no streams"},
+        ):
+            raw = downloader._fallback_media_images(
+                "https://youtu.be/fEEzGOml4_s",
+                None,
+                "FORMAT_UNAVAILABLE",
+                "yt-dlp failed",
+            )
+        res = json.loads(raw)
+        self.assertFalse(res.get("ok"))
+
+    def test_tiktok_photo_unsupported_url_falls_through_to_media_images(self):
+        import json
+        from unittest import mock
+
+        fake_yt_dlp = mock.MagicMock()
+        fake_ydl_ctx = fake_yt_dlp.YoutubeDL.return_value.__enter__.return_value
+        fake_ydl_ctx.extract_info.side_effect = RuntimeError(
+            "ERROR: Unsupported URL: https://www.tiktok.com/@fantasyworld661/photo/7694346058352168214"
+        )
+        fake_fallback = json.dumps({
+            "ok": True,
+            "title": "TikTok Slide",
+            "formats": [{"id": "img::https://cdn.example.com/slide1.jpg", "mediaKind": "image"}],
+        })
+        with mock.patch.object(downloader, "yt_dlp", fake_yt_dlp), \
+             mock.patch.object(downloader.media_images, "validate_safe_url", return_value=(True, "")), \
+             mock.patch.object(downloader, "_fallback_media_images", return_value=fake_fallback) as fb:
+            raw = downloader.fetch_info("https://www.tiktok.com/@fantasyworld661/photo/7694346058352168214")
+        data = json.loads(raw)
+        self.assertTrue(data["ok"])
+        fb.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
+

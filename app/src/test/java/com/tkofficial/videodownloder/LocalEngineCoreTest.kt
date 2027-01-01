@@ -13,6 +13,8 @@ import com.tkofficial.videodownloder.engine.MediaMuxerProcessor
 import com.tkofficial.videodownloder.engine.StoragePreflight
 import com.tkofficial.videodownloder.engine.isTrustedHttpsLoginUrl
 import com.tkofficial.videodownloder.models.DownloaderEngineMode
+import com.tkofficial.videodownloder.models.ThemeConfig
+import com.tkofficial.videodownloder.models.ThemePreset
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -226,4 +228,110 @@ class LocalEngineCoreTest {
         }
         assertTrue(rejectedEncrypted)
     }
+
+    @Test
+    fun `local format spec preserves audioDirectUrl and userAgent`() {
+        val encoded = HybridExtractionEngine.encodeLocalFormatSpec(
+            sourceUrl = "https://www.youtube.com/watch?v=abc123",
+            formatId = "it_mux::137",
+            requiresMerge = true,
+            directUrl = "https://rr1.googlevideo.com/video1080.mp4",
+            targetHeight = 1080,
+            mediaKind = "video",
+            audioDirectUrl = "https://rr1.googlevideo.com/audio128.m4a",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.56.21"
+        )
+        val decoded = HybridExtractionEngine.decodeLocalFormatSpec(encoded)
+        assertNotNull(decoded)
+        assertEquals("https://rr1.googlevideo.com/video1080.mp4", decoded!!.directUrl)
+        assertEquals("https://rr1.googlevideo.com/audio128.m4a", decoded.audioDirectUrl)
+        assertEquals("com.google.android.apps.youtube.vr.oculus/1.56.21", decoded.userAgent)
+        assertTrue(decoded.requiresMerge)
+    }
+
+    @Test
+    fun `KotlinDirectExtractor parseInnerTubeResponse extracts progressive, muxed, audio, and thumbnail`() {
+        val json = """
+            {
+              "playabilityStatus": {"status": "OK"},
+              "videoDetails": {
+                "title": "Sample YouTube",
+                "lengthSeconds": "95",
+                "thumbnail": {
+                  "thumbnails": [
+                    {"url": "https://i.ytimg.com/vi/xyz/maxresdefault.jpg", "width": 1280, "height": 720}
+                  ]
+                }
+              },
+              "streamingData": {
+                "formats": [
+                  {
+                    "itag": 18,
+                    "url": "https://rr1.googlevideo.com/prog.mp4",
+                    "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                    "height": 360,
+                    "contentLength": "3000000"
+                  }
+                ],
+                "adaptiveFormats": [
+                  {
+                    "itag": 137,
+                    "url": "https://rr1.googlevideo.com/v1080.mp4",
+                    "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+                    "height": 1080,
+                    "contentLength": "15000000"
+                  },
+                  {
+                    "itag": 140,
+                    "url": "https://rr1.googlevideo.com/a128.m4a",
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 128000,
+                    "contentLength": "1500000"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = KotlinDirectExtractor.parseInnerTubeResponse("https://youtu.be/xyz", json, "TestUA/1.0")
+        assertNotNull(parsed)
+        assertEquals("Sample YouTube", parsed!!.title)
+        assertEquals(95000L, parsed.durationMs)
+        assertTrue(parsed.options.any { it.id == "it_direct::18" })
+        assertTrue(parsed.options.any { it.id == "it_mux::137" })
+        assertTrue(parsed.options.any { it.id == "it_direct::audio_best" })
+        val muxOption = parsed.options.first { it.id == "it_mux::137" }
+        val muxSpec = HybridExtractionEngine.decodeLocalFormatSpec(muxOption.downloadUrl)
+        assertNotNull(muxSpec)
+        assertEquals("https://rr1.googlevideo.com/a128.m4a", muxSpec!!.audioDirectUrl)
+        assertEquals("TestUA/1.0", muxSpec.userAgent)
+    }
+
+    @Test
+    fun `KotlinDirectExtractor parseTikWmJson extracts video, audio, and photo slideshow`() {
+        val json = """
+            {
+              "code": 0,
+              "data": {
+                "title": "TikTok Photo Post",
+                "hdplay": "https://cdn.tikwm.com/hd.mp4",
+                "music": "https://cdn.tikwm.com/song.mp3",
+                "cover": "https://cdn.tikwm.com/cover.jpg",
+                "images": ["https://cdn.tikwm.com/p1.jpg", "https://cdn.tikwm.com/p2.jpg"]
+              }
+            }
+        """.trimIndent()
+        val parsed = KotlinDirectExtractor.parseTikWmJson("https://www.tiktok.com/@u/photo/123", json)
+        assertNotNull(parsed)
+        assertEquals("TikTok Photo Post", parsed!!.title)
+        assertTrue(parsed.options.any { it.id == "direct_url::https://cdn.tikwm.com/hd.mp4" })
+        assertTrue(parsed.options.any { it.id == "direct_url::https://cdn.tikwm.com/song.mp3" })
+        assertTrue(parsed.options.any { it.id == "img::https://cdn.tikwm.com/p1.jpg" })
+        assertTrue(parsed.options.any { it.id == "img::https://cdn.tikwm.com/p2.jpg" })
+    }
+
+    @Test
+    fun `ThemeConfig defaults to LIGHT preset`() {
+        assertEquals(ThemePreset.LIGHT.name, ThemeConfig().preset)
+    }
 }
+

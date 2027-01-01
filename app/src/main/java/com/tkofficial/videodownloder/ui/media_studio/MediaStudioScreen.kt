@@ -1,12 +1,16 @@
 package com.tkofficial.videodownloder.ui.media_studio
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
@@ -29,16 +33,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.FlashOff
+import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.GifBox
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -48,6 +63,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -55,6 +71,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,9 +79,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -118,34 +140,66 @@ fun MediaStudioScreen(
 
     // Image tool controls
     var imageFormat by remember { mutableStateOf("JPEG") }
-    var imageQuality by remember { mutableFloatStateOf(80f) }
+    var imageQuality by remember { mutableFloatStateOf(85f) }
     var resizeWidth by remember { mutableStateOf("") }
     var resizeHeight by remember { mutableStateOf("") }
+    var rotateDegrees by remember { mutableFloatStateOf(0f) }
+    var flipHorizontal by remember { mutableStateOf(false) }
+    var grayscale by remember { mutableStateOf(false) }
 
-    // Video/Audio trim controls (seconds)
+    // Video/Audio controls
+    var targetVideoHeight by remember { mutableIntStateOf(720) }
     var trimStartSec by remember { mutableStateOf("0") }
     var trimEndSec by remember { mutableStateOf("10") }
     var trimValidationError by remember { mutableStateOf<String?>(null) }
 
+    // GIF maker controls
+    var gifUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var gifDelayMs by remember { mutableFloatStateOf(450f) }
+
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             selectedUri = uri
+            rotateDegrees = 0f
+            flipHorizontal = false
+            grayscale = false
             engine.resetState()
             scope.launch { inspectedInfo = engine.inspectMedia(uri) }
+        }
+    }
+    val multiGifPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(16)) { uris ->
+        if (uris.isNotEmpty()) {
+            gifUris = uris
+            selectedUri = null
+            engine.resetState()
         }
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             selectedUri = uri
             engine.resetState()
-            scope.launch { inspectedInfo = engine.inspectMedia(uri) }
+            scope.launch {
+                val info = engine.inspectMedia(uri)
+                inspectedInfo = info
+                if (info.durationMs > 1000L) {
+                    trimStartSec = "0"
+                    trimEndSec = (info.durationMs / 1000L).coerceAtMost(30L).toString()
+                }
+            }
         }
     }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             selectedUri = uri
             engine.resetState()
-            scope.launch { inspectedInfo = engine.inspectMedia(uri) }
+            scope.launch {
+                val info = engine.inspectMedia(uri)
+                inspectedInfo = info
+                if (info.durationMs > 1000L) {
+                    trimStartSec = "0"
+                    trimEndSec = (info.durationMs / 1000L).coerceAtMost(30L).toString()
+                }
+            }
         }
     }
 
@@ -180,6 +234,7 @@ fun MediaStudioScreen(
                                 activeTab = tab
                                 selectedUri = null
                                 inspectedInfo = null
+                                trimValidationError = null
                                 engine.resetState()
                             },
                             label = { Text(stringResource(tab.labelRes)) }
@@ -188,28 +243,56 @@ fun MediaStudioScreen(
                 }
             }
 
-            // Progress / Result Card
+            // Progress / Result Card with real Open & Share buttons
             if (jobState !is StudioJobState.Idle) {
                 item {
-                    VaCard(highlighted = true) {
+                    VaCard(highlighted = true, modifier = Modifier.fillMaxWidth()) {
                         when (val st = jobState) {
                             is StudioJobState.Processing -> {
-                                Text(st.label, style = MaterialTheme.typography.titleMedium)
+                                Text(st.label, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
                                 Spacer(Modifier.height(8.dp))
                                 LinearProgressIndicator(
                                     progress = { st.progressPercent / 100f },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Spacer(Modifier.height(8.dp))
-                                VaOutlinedButton(onClick = engine::cancelTransformation) { Text(stringResource(R.string.action_cancel)) }
+                                VaOutlinedButton(onClick = engine::cancelTransformation) {
+                                    Text(stringResource(R.string.action_cancel))
+                                }
                             }
                             is StudioJobState.Completed -> {
-                                Text(stringResource(R.string.studio_processing_complete), style = MaterialTheme.typography.titleMedium, color = tokens.success)
-                                Text(st.message, style = MaterialTheme.typography.bodyMedium)
-                                Text(stringResource(R.string.studio_saved_to, st.outputPath), style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    stringResource(R.string.studio_processing_complete),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = tokens.success
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(st.message, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    stringResource(R.string.studio_saved_to, st.outputPath),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    VaButton(onClick = { engine.openOutputFile(st.outputPath) }, modifier = Modifier.weight(1f)) {
+                                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Open")
+                                    }
+                                    VaOutlinedButton(onClick = { engine.shareOutputFile(st.outputPath) }, modifier = Modifier.weight(1f)) {
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(stringResource(R.string.action_share))
+                                    }
+                                }
                             }
                             is StudioJobState.Failed -> {
-                                Text(stringResource(R.string.studio_error_prefix, st.error), color = tokens.danger, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    stringResource(R.string.studio_error_prefix, st.error),
+                                    color = tokens.danger,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                             }
                             StudioJobState.Idle -> {}
                         }
@@ -225,7 +308,7 @@ fun MediaStudioScreen(
                 ) { tabState ->
                     when (tabState) {
                         StudioToolTab.IMAGE -> {
-                            VaCard {
+                            VaCard(modifier = Modifier.fillMaxWidth()) {
                                 VaPrimaryButton(
                                     text = stringResource(R.string.studio_pick_image),
                                     icon = Icons.Rounded.Image,
@@ -233,13 +316,61 @@ fun MediaStudioScreen(
                                         imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                     }
                                 )
-                                inspectedInfo?.let { info ->
+                                selectedUri?.let { uri ->
+                                    Spacer(Modifier.height(12.dp))
+                                    val grayMatrix = remember { ColorMatrix().apply { setToSaturation(0f) } }
+                                    AsyncImage(
+                                        model = uri,
+                                        contentDescription = "Selected image preview",
+                                        contentScale = ContentScale.Fit,
+                                        colorFilter = if (grayscale) ColorFilter.colorMatrix(grayMatrix) else null,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(190.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(tokens.elevatedSurface)
+                                            .graphicsLayer {
+                                                rotationZ = rotateDegrees
+                                                scaleX = if (flipHorizontal) -1f else 1f
+                                            }
+                                    )
+                                    inspectedInfo?.let { info ->
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            "${info.fileName} • ${info.width}×${info.height} • ${FormatUtils.formatBytes(info.sizeBytes)}",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
                                     Spacer(Modifier.height(10.dp))
-                                    Text("${info.fileName} • ${info.width}×${info.height} • ${FormatUtils.formatBytes(info.sizeBytes)}", style = MaterialTheme.typography.labelSmall)
-                                }
-                                if (selectedUri != null) {
-                                    Spacer(Modifier.height(10.dp))
-                                    Text(stringResource(R.string.studio_output_format), style = MaterialTheme.typography.titleMedium)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        VaOutlinedButton(
+                                            onClick = { rotateDegrees = (rotateDegrees + 90f) % 360f },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Rotate")
+                                        }
+                                        VaOutlinedButton(
+                                            onClick = { flipHorizontal = !flipHorizontal },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Rounded.Flip, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Flip")
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Black & White (Grayscale)", style = MaterialTheme.typography.bodySmall)
+                                        Switch(checked = grayscale, onCheckedChange = { grayscale = it })
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(stringResource(R.string.studio_output_format), style = MaterialTheme.typography.titleSmall)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         listOf("JPEG", "PNG", "WEBP").forEach { fmt ->
                                             FilterChip(selected = imageFormat == fmt, onClick = { imageFormat = fmt }, label = { Text(fmt) })
@@ -266,14 +397,16 @@ fun MediaStudioScreen(
                                     Spacer(Modifier.height(12.dp))
                                     VaButton(
                                         onClick = {
-                                            val uri = selectedUri ?: return@VaButton
                                             scope.launch {
                                                 engine.processImage(
                                                     uri = uri,
                                                     targetFormat = imageFormat,
                                                     quality = imageQuality.toInt(),
                                                     targetWidth = resizeWidth.toIntOrNull(),
-                                                    targetHeight = resizeHeight.toIntOrNull()
+                                                    targetHeight = resizeHeight.toIntOrNull(),
+                                                    rotateDegrees = rotateDegrees,
+                                                    flipHorizontal = flipHorizontal,
+                                                    grayscale = grayscale
                                                 )
                                             }
                                         },
@@ -286,7 +419,7 @@ fun MediaStudioScreen(
                         }
 
                         StudioToolTab.VIDEO -> {
-                            VaCard {
+                            VaCard(modifier = Modifier.fillMaxWidth()) {
                                 VaPrimaryButton(
                                     text = stringResource(R.string.studio_pick_video),
                                     icon = Icons.Rounded.VideoFile,
@@ -296,10 +429,24 @@ fun MediaStudioScreen(
                                 )
                                 inspectedInfo?.let { info ->
                                     Spacer(Modifier.height(10.dp))
-                                    Text("${info.fileName} • ${info.width}×${info.height} • ${FormatUtils.formatDuration(info.durationMs)} • ${FormatUtils.formatBytes(info.sizeBytes)}", style = MaterialTheme.typography.labelSmall)
+                                    Text(
+                                        "${info.fileName} • ${info.width}×${info.height} • ${FormatUtils.formatDuration(info.durationMs)} • ${FormatUtils.formatBytes(info.sizeBytes)}",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
                                 }
                                 if (selectedUri != null) {
                                     Spacer(Modifier.height(10.dp))
+                                    Text("Target Resolution", style = MaterialTheme.typography.titleSmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(1080, 720, 480).forEach { h ->
+                                            FilterChip(
+                                                selected = targetVideoHeight == h,
+                                                onClick = { targetVideoHeight = h },
+                                                label = { Text("${h}p") }
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedTextField(
                                             value = trimStartSec,
@@ -323,25 +470,59 @@ fun MediaStudioScreen(
                                     Spacer(Modifier.height(10.dp))
                                     val invalidRangeMsg = stringResource(R.string.studio_invalid_trim_range)
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        VaButton(onClick = { engine.transformMedia(selectedUri!!, "VIDEO_COMPRESS") }, modifier = Modifier.fillMaxWidth()) {
-                                            Text(stringResource(R.string.studio_compress_mp4))
+                                        VaButton(
+                                            onClick = { engine.transformMedia(selectedUri!!, "VIDEO_COMPRESS", targetHeight = targetVideoHeight) },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("${stringResource(R.string.studio_compress_mp4)} (${targetVideoHeight}p)")
                                         }
-                                        VaButton(onClick = { engine.transformMedia(selectedUri!!, "VIDEO_HEVC") }, modifier = Modifier.fillMaxWidth()) {
+                                        VaButton(
+                                            onClick = { engine.transformMedia(selectedUri!!, "VIDEO_HEVC") },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
                                             Text(stringResource(R.string.studio_convert_hevc))
                                         }
-                                        VaButton(onClick = {
-                                            val s = trimStartSec.toLongOrNull()
-                                            val e = trimEndSec.toLongOrNull()
-                                            if (s == null || e == null || e <= s) {
-                                                trimValidationError = invalidRangeMsg
-                                            } else {
-                                                trimValidationError = null
-                                                engine.transformMedia(selectedUri!!, "VIDEO_TRIM", s * 1000L, e * 1000L)
-                                            }
-                                        }, modifier = Modifier.fillMaxWidth()) {
+                                        VaButton(
+                                            onClick = {
+                                                val s = trimStartSec.toLongOrNull()
+                                                val e = trimEndSec.toLongOrNull()
+                                                val maxSec = ((inspectedInfo?.durationMs ?: 0L) / 1000L).takeIf { it > 0L }
+                                                if (s == null || e == null || e <= s || (maxSec != null && s >= maxSec)) {
+                                                    trimValidationError = invalidRangeMsg
+                                                } else {
+                                                    trimValidationError = null
+                                                    engine.transformMedia(selectedUri!!, "VIDEO_TRIM", s * 1000L, e * 1000L)
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
                                             Text(stringResource(R.string.studio_trim_clip))
                                         }
-                                        VaOutlinedButton(onClick = { engine.transformMedia(selectedUri!!, "EXTRACT_AUDIO") }, modifier = Modifier.fillMaxWidth()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                            VaOutlinedButton(
+                                                onClick = { engine.transformMedia(selectedUri!!, "VIDEO_MUTE") },
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Rounded.VolumeOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Mute")
+                                            }
+                                            VaOutlinedButton(
+                                                onClick = {
+                                                    val posMs = (trimStartSec.toLongOrNull() ?: 1L) * 1000L
+                                                    scope.launch { engine.extractVideoFrame(selectedUri!!, posMs) }
+                                                },
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Frame PNG")
+                                            }
+                                        }
+                                        VaOutlinedButton(
+                                            onClick = { engine.transformMedia(selectedUri!!, "EXTRACT_AUDIO") },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
                                             Text(stringResource(R.string.studio_extract_audio))
                                         }
                                     }
@@ -350,7 +531,7 @@ fun MediaStudioScreen(
                         }
 
                         StudioToolTab.AUDIO -> {
-                            VaCard {
+                            VaCard(modifier = Modifier.fillMaxWidth()) {
                                 VaPrimaryButton(
                                     text = stringResource(R.string.studio_pick_audio),
                                     icon = Icons.Rounded.AudioFile,
@@ -358,7 +539,10 @@ fun MediaStudioScreen(
                                 )
                                 inspectedInfo?.let { info ->
                                     Spacer(Modifier.height(10.dp))
-                                    Text("${info.fileName} • ${FormatUtils.formatDuration(info.durationMs)} • ${FormatUtils.formatBytes(info.sizeBytes)}", style = MaterialTheme.typography.labelSmall)
+                                    Text(
+                                        "${info.fileName} • ${FormatUtils.formatDuration(info.durationMs)} • ${FormatUtils.formatBytes(info.sizeBytes)}",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
                                 }
                                 if (selectedUri != null) {
                                     Spacer(Modifier.height(10.dp))
@@ -404,16 +588,60 @@ fun MediaStudioScreen(
                         }
 
                         StudioToolTab.GIF -> {
-                            VaCard {
+                            VaCard(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    "Create Animated GIF (Real GIF89a)",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Spacer(Modifier.height(8.dp))
                                 VaPrimaryButton(
-                                    text = stringResource(R.string.studio_open_gif),
-                                    icon = Icons.Rounded.GifBox,
+                                    text = "Pick Photos for GIF (${gifUris.size})",
+                                    icon = Icons.Rounded.PhotoLibrary,
                                     onClick = {
-                                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        multiGifPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                     }
                                 )
+                                if (gifUris.isNotEmpty()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        gifUris.forEach { uri ->
+                                            AsyncImage(
+                                                model = uri,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Frame Delay: ${gifDelayMs.toInt()} ms", style = MaterialTheme.typography.labelLarge)
+                                    Slider(value = gifDelayMs, valueRange = 120f..1500f, onValueChange = { gifDelayMs = it })
+                                    VaButton(
+                                        onClick = {
+                                            scope.launch { engine.createGifFromImages(gifUris, delayMs = gifDelayMs.toInt()) }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Export Animated GIF")
+                                    }
+                                }
+
+                                Spacer(Modifier.height(12.dp))
+                                VaOutlinedButton(
+                                    onClick = {
+                                        imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.GifBox, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.studio_open_gif))
+                                }
                                 selectedUri?.let { uri ->
-                                    Spacer(Modifier.height(12.dp))
+                                    Spacer(Modifier.height(10.dp))
                                     val gifRequest = remember(uri) {
                                         ImageRequest.Builder(context).data(uri).size(720).crossfade(false).build()
                                     }
@@ -421,7 +649,7 @@ fun MediaStudioScreen(
                                         model = gifRequest,
                                         contentDescription = stringResource(R.string.studio_tab_gif),
                                         contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(14.dp))
+                                        modifier = Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(14.dp))
                                     )
                                 }
                             }
@@ -447,6 +675,35 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
     var hasCameraPerm by remember {
         mutableStateOf(LocaleHelper.hasCameraPermission(context))
     }
+    var torchEnabled by remember { mutableStateOf(false) }
+    var activeCamera by remember { mutableStateOf<Camera?>(null) }
+    var scannedValue by remember { mutableStateOf<String?>(null) }
+    var galleryError by remember { mutableStateOf<String?>(null) }
+
+    val scanner = remember { BarcodeScanning.getClient() }
+    val galleryQrPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            galleryError = null
+            runCatching {
+                val inputImg = InputImage.fromFilePath(context, uri)
+                scanner.process(inputImg)
+                    .addOnSuccessListener { barcodes ->
+                        val found = barcodes.firstOrNull()?.rawValue
+                        if (found != null) {
+                            scannedValue = found
+                        } else {
+                            galleryError = "No QR code detected in that image."
+                        }
+                    }
+                    .addOnFailureListener {
+                        galleryError = it.localizedMessage ?: "Failed to scan image."
+                    }
+            }.onFailure {
+                galleryError = it.localizedMessage ?: "Unable to read selected image."
+            }
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -454,19 +711,35 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            scanner.close()
+        }
     }
     val camPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         hasCameraPerm = it
     }
-    var scannedValue by remember { mutableStateOf<String?>(null) }
 
-    VaCard {
+    VaCard(modifier = Modifier.fillMaxWidth()) {
+        VaOutlinedButton(
+            onClick = { galleryQrPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Scan QR from Gallery")
+        }
+        galleryError?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(it, color = tokens.danger, style = MaterialTheme.typography.labelSmall)
+        }
+        Spacer(Modifier.height(10.dp))
+
         if (!hasCameraPerm) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = tokens.iconTint, modifier = Modifier.height(48.dp))
+                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = tokens.iconTint, modifier = Modifier.size(44.dp))
                 Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.studio_camera_perm_desc), style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.studio_camera_perm_desc), style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VaButton(onClick = { camPermLauncher.launch(Manifest.permission.CAMERA) }) {
@@ -479,19 +752,12 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
             }
         } else {
             val executor = remember { Executors.newSingleThreadExecutor() }
-            val scanner = remember { BarcodeScanning.getClient() }
-
-            DisposableEffect(Unit) {
-                onDispose {
-                    executor.shutdown()
-                    scanner.close()
-                }
-            }
+            DisposableEffect(Unit) { onDispose { executor.shutdown() } }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(280.dp)
+                    .height(260.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(tokens.elevatedSurface)
             ) {
@@ -514,9 +780,7 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
                                             val img = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
                                             scanner.process(img)
                                                 .addOnSuccessListener { barcodes ->
-                                                    barcodes.firstOrNull()?.rawValue?.let { v ->
-                                                        scannedValue = v
-                                                    }
+                                                    barcodes.firstOrNull()?.rawValue?.let { v -> scannedValue = v }
                                                 }
                                                 .addOnCompleteListener { imageProxy.close() }
                                         } else {
@@ -526,22 +790,55 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
                                 }
                             runCatching {
                                 provider.unbindAll()
-                                provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                                activeCamera = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                             }
                         }, ContextCompat.getMainExecutor(ctx))
                         previewView
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+                VaIconButton(
+                    onClick = {
+                        torchEnabled = !torchEnabled
+                        activeCamera?.cameraControl?.enableTorch(torchEnabled)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                ) {
+                    Icon(
+                        if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                        contentDescription = "Toggle flash",
+                        tint = Color.White
+                    )
+                }
             }
+        }
 
-            scannedValue?.let { value ->
-                Spacer(Modifier.height(12.dp))
-                Text(stringResource(R.string.studio_scanned_result), style = MaterialTheme.typography.titleMedium)
-                Text(value, style = MaterialTheme.typography.bodyMedium)
+        scannedValue?.let { value ->
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.studio_scanned_result), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Text(value, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                VaOutlinedButton(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("QR", value))
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Copy")
+                }
                 if (value.startsWith("https://") || value.startsWith("http://")) {
-                    Spacer(Modifier.height(8.dp))
-                    VaButton(onClick = { onSendUrlToDownloader(value) }, modifier = Modifier.fillMaxWidth()) {
+                    VaButton(
+                        onClick = { onSendUrlToDownloader(value) },
+                        modifier = Modifier.weight(1.3f)
+                    ) {
                         Text(stringResource(R.string.browser_send_to_dl))
                     }
                 }

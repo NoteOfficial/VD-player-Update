@@ -188,6 +188,8 @@ class HybridExtractionEngine(
                     }
                 }
                 val directUrl = f.optString("directUrl").takeIf { it.isNotBlank() }?.let(::unescapeUrl)
+                val audioDirectUrl = f.optString("audioDirectUrl").takeIf { it.isNotBlank() }?.let(::unescapeUrl)
+                val userAgent = f.optString("userAgent").takeIf { it.isNotBlank() }
 
                 val encodedUrl = encodeLocalFormatSpec(
                     sourceUrl = sourceUrl,
@@ -195,7 +197,9 @@ class HybridExtractionEngine(
                     requiresMerge = requiresMerge,
                     directUrl = directUrl,
                     targetHeight = targetHeight,
-                    mediaKind = mediaKind
+                    mediaKind = mediaKind,
+                    audioDirectUrl = audioDirectUrl,
+                    userAgent = userAgent
                 )
                 options.add(
                     MediaFormatOption(
@@ -253,14 +257,70 @@ class HybridExtractionEngine(
             )
         }
 
-        // Direct image/binary URLs: try redirect-safe multi-profile OkHttp first, then Python download_image_fallback
-        if (spec.formatId.startsWith("img::") || spec.formatId.startsWith("direct_url::")) {
+        // Direct image/binary URLs & InnerTube direct streams: redirect-safe OkHttp first, then Python fallback
+        if (spec.formatId.startsWith("img::") ||
+            spec.formatId.startsWith("direct_url::") ||
+            spec.formatId.startsWith("it_direct::") ||
+            spec.formatId.startsWith("it_mux::")
+        ) {
+            // Adaptive InnerTube H.264/HEVC video + AAC audio remux (guaranteed sound!)
+            if (spec.formatId.startsWith("it_mux::") && !spec.directUrl.isNullOrBlank() && !spec.audioDirectUrl.isNullOrBlank()) {
+                val ts = System.currentTimeMillis()
+                val vStage = File(stagingDir, "it_v_$ts.mp4")
+                val aStage = File(stagingDir, "it_a_$ts.m4a")
+                val vRes = downloadWithCdnProfiles(
+                    rawUrl = spec.directUrl,
+                    destFile = vStage,
+                    cancelFlagFile = cancelFlagFile,
+                    onProgress = onProgress,
+                    customUserAgent = spec.userAgent
+                )
+                if (!vRes.ok || cancelFlagFile.exists()) {
+                    runCatching { vStage.delete() }
+                    return@withContext vRes
+                }
+                val aRes = downloadWithCdnProfiles(
+                    rawUrl = spec.audioDirectUrl,
+                    destFile = aStage,
+                    cancelFlagFile = cancelFlagFile,
+                    onProgress = null,
+                    customUserAgent = spec.userAgent
+                )
+                if (!aRes.ok || cancelFlagFile.exists()) {
+                    runCatching { vStage.delete() }
+                    runCatching { aStage.delete() }
+                    return@withContext aRes
+                }
+                onProgress(LocalDownloadProgress("MERGING", vStage.length() + aStage.length(), vStage.length() + aStage.length(), 0L, 0L))
+                finalTargetFile.parentFile?.mkdirs()
+                val muxResult = MediaMuxerProcessor.muxVideoAndAudio(vStage, aStage, finalTargetFile)
+                runCatching { vStage.delete() }
+                runCatching { aStage.delete() }
+                return@withContext muxResult.fold(
+                    onSuccess = {
+                        LocalDownloadOutcome(
+                            ok = true,
+                            filePath = it.absolutePath,
+                            bytesWritten = it.length()
+                        )
+                    },
+                    onFailure = { err ->
+                        LocalDownloadOutcome(
+                            ok = false,
+                            errorCode = "FORMAT_UNAVAILABLE",
+                            errorMessage = LogSanitizer.sanitize(err.localizedMessage ?: "Mux failed")
+                        )
+                    }
+                )
+            }
+
             val targetUrl = spec.directUrl ?: spec.formatId.substringAfter("::")
             val okHttpRes = downloadWithCdnProfiles(
                 rawUrl = targetUrl,
                 destFile = finalTargetFile,
                 cancelFlagFile = cancelFlagFile,
-                onProgress = onProgress
+                onProgress = onProgress,
+                customUserAgent = spec.userAgent
             )
             if (okHttpRes.ok || cancelFlagFile.exists()) return@withContext okHttpRes
 
@@ -274,7 +334,8 @@ class HybridExtractionEngine(
                         targetUrl,
                         finalTargetFile.absolutePath,
                         referer,
-                        cookieFile?.absolutePath
+                        cookieFile?.absolutePath,
+                        spec.userAgent
                     )?.toString().orEmpty()
                 }
                 if (resJson.isBlank()) {
@@ -442,12 +503,13 @@ class HybridExtractionEngine(
         pyOutcome
     }
 
-    /** Multi-profile redirect-safe OkHttp CDN retry (BROWSER -> MOBILE -> DESKTOP_NO_REF -> CRAWLER). */
+    /** Multi-profile redirect-safe OkHttp CDN retry (CUSTOM -> BROWSER -> MOBILE -> DESKTOP_NO_REF -> CRAWLER). */
     fun downloadWithCdnProfiles(
         rawUrl: String,
         destFile: File,
         cancelFlagFile: File? = null,
-        onProgress: ((LocalDownloadProgress) -> Unit)? = null
+        onProgress: ((LocalDownloadProgress) -> Unit)? = null,
+        customUserAgent: String? = null
     ): LocalDownloadOutcome {
         val url = unescapeUrl(rawUrl)
         val (safe, reason) = KotlinDirectExtractor.validatePublicHttpsUrl(url, resolveDns = true)
@@ -456,12 +518,15 @@ class HybridExtractionEngine(
         }
 
         val referer = inferCdnReferer(url)
-        val profiles = listOf(
-            Triple(resolveCdnUserAgent(url), "*/*", referer),
-            Triple(MOBILE_UA, "*/*", referer),
-            Triple(DESKTOP_UA, "*/*", null),
-            Triple(CRAWLER_UA, "*/*", null)
-        )
+        val profiles = buildList {
+            if (!customUserAgent.isNullOrBlank()) {
+                add(Triple(customUserAgent, "*/*", referer))
+            }
+            add(Triple(resolveCdnUserAgent(url), "*/*", referer))
+            add(Triple(MOBILE_UA, "*/*", referer))
+            add(Triple(DESKTOP_UA, "*/*", null))
+            add(Triple(CRAWLER_UA, "*/*", null))
+        }
         val client = KotlinDirectExtractor.buildRedirectSafeClient(okHttpClient, cookieVault)
             .newBuilder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -563,7 +628,9 @@ class HybridExtractionEngine(
             requiresMerge: Boolean,
             directUrl: String?,
             targetHeight: Int = 0,
-            mediaKind: String = ""
+            mediaKind: String = "",
+            audioDirectUrl: String? = null,
+            userAgent: String? = null
         ): String {
             val redundantDirect = !directUrl.isNullOrBlank() &&
                 (formatId == "img::$directUrl" || formatId == "direct_url::$directUrl")
@@ -572,6 +639,8 @@ class HybridExtractionEngine(
                 put("f", formatId)
                 put("m", requiresMerge)
                 if (!directUrl.isNullOrBlank() && !redundantDirect) put("d", directUrl)
+                if (!audioDirectUrl.isNullOrBlank()) put("a", audioDirectUrl)
+                if (!userAgent.isNullOrBlank()) put("u", userAgent)
                 if (targetHeight > 0) put("h", targetHeight)
                 if (mediaKind.isNotBlank()) put("k", mediaKind)
             }.toString()
@@ -588,7 +657,9 @@ class HybridExtractionEngine(
                     requiresMerge = obj.optBoolean("m", false),
                     directUrl = obj.optString("d").takeIf { it.isNotBlank() },
                     targetHeight = obj.optInt("h", 0).coerceAtLeast(0),
-                    mediaKind = obj.optString("k", "")
+                    mediaKind = obj.optString("k", ""),
+                    audioDirectUrl = obj.optString("a").takeIf { it.isNotBlank() },
+                    userAgent = obj.optString("u").takeIf { it.isNotBlank() }
                 )
             }.getOrNull()
         }
@@ -621,6 +692,8 @@ data class LocalEngineFormatSpec(
     val requiresMerge: Boolean,
     val directUrl: String?,
     val targetHeight: Int = 0,
-    val mediaKind: String = ""
+    val mediaKind: String = "",
+    val audioDirectUrl: String? = null,
+    val userAgent: String? = null
 )
 
