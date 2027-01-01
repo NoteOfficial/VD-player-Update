@@ -738,4 +738,19 @@
     <string name="engine_switched_local">বিল্ট-ইন কোড ইঞ্জিন মোড চালু করা হয়েছে।</string>
     <string name="cookie_vault_pick_platform">সাইন-ইন প্ল্যাটফর্ম বাছাই করুন</string>
     <string name="cookie_vault_close">বন্ধ করুন</string>
+    <string name="media_tab_video">ভিডিও</string>
+    <string name="media_tab_picture">ছবি</string>
+    <string name="media_tab_audio">অডিও</string>
+    <string name="pic_mode_single">সিঙ্গেল</string>
+    <string name="pic_mode_multi">একাধিক ছবি</string>
+    <string name="pic_mode_all">সব ছবি</string>
+    <string name="btn_download_photo">ছবি ডাউনলোড করুন</string>
+    <string name="btn_download_selected">বাছাইকৃত ডাউনলোড (%1$d)</string>
+    <string name="btn_download_all_photos">সব ছবি ডাউনলোড (%1$d)</string>
+    <string name="btn_download_audio">অডিও ডাউনলোড করুন</string>
+    <string name="label_choose_video_quality">ভিডিও কোয়ালিটি বেছে নিন</string>
+    <string name="label_choose_audio_quality">অডিও কোয়ালিটি বেছে নিন</string>
+    <string name="label_choose_photos">ছবি বেছে নিন</string>
+    <string name="label_with_audio">সাউন্ডসহ</string>
+    <string name="msg_multi_queued">%1$dটি আইটেম ডাউনলোডে যুক্ত হয়েছে (%2$dটি বাদ পড়েছে)।</string>
 </resources>

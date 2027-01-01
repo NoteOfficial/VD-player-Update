@@ -185,17 +185,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         _analysisState.value = UiState.Idle
     }
 
-    fun setDownloaderEngineMode(mode: DownloaderEngineMode) {
-        viewModelScope.launch {
-            prefsRepo.updateSettings { it.copy(downloaderEngineMode = mode) }
-            _statusMessage.value = if (mode == DownloaderEngineMode.LOCAL_ENGINE) {
-                locString(R.string.engine_switched_local)
-            } else {
-                locString(R.string.engine_switched_api)
-            }
-        }
-    }
-
     fun setSearchQuery(q: String) {
         _searchQuery.value = q
     }
@@ -391,6 +380,48 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }.onFailure { err ->
                     _statusMessage.value = err.localizedMessage ?: locString(R.string.msg_failed_enqueue)
                 }
+            } finally {
+                delay(400L)
+                _isEnqueuing.value = false
+            }
+        }
+    }
+
+    fun enqueueMultipleOptions(analyzed: AnalyzedMedia, options: List<MediaFormatOption>) {
+        if (_isEnqueuing.value || options.isEmpty()) return
+        if (options.size == 1) {
+            enqueueAnalyzedOption(analyzed, options.first(), 0L)
+            return
+        }
+        viewModelScope.launch {
+            val first = options.first()
+            _lastEnqueuedPreview.value = Triple(
+                FormatUtils.cleanDisplayTitle(analyzed.title).take(48),
+                analyzed.thumbnailUrl,
+                FormatUtils.classifyMimeType(first.mimeType, analyzed.title).name
+            )
+            _isEnqueuing.value = true
+            var queued = 0
+            var failed = 0
+            try {
+                options.forEachIndexed { idx, opt ->
+                    val uniqueTitle = if (options.size > 1) {
+                        "${FormatUtils.cleanDisplayTitle(analyzed.title)}_${idx + 1}"
+                    } else {
+                        analyzed.title
+                    }
+                    val itemMedia = analyzed.copy(title = uniqueTitle)
+                    val res = downloadEngine.enqueueMedia(itemMedia, opt, priority = 0, scheduledDelayMinutes = 0L)
+                    if (res.isSuccess) queued++ else failed++
+                }
+                if (queued > 0) {
+                    _analysisState.value = UiState.Idle
+                    _analysisProgress.value = 0f
+                    _analysisStatusText.value = null
+                    _urlInput.value = ""
+                    _selectedTab.value = DownloadManagerTab.ACTIVE
+                }
+                _statusMessage.value = locString(R.string.msg_multi_queued, queued, failed)
             } finally {
                 delay(400L)
                 _isEnqueuing.value = false

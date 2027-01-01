@@ -179,13 +179,23 @@ class HybridExtractionEngine(
                 val mime = f.optString("mimeType", "video/mp4")
                 val size = f.optLong("estimatedBytes", -1L)
                 val requiresMerge = f.optBoolean("requiresMerge", false)
+                val targetHeight = f.optInt("height", 0).coerceAtLeast(0)
+                val mediaKind = f.optString("mediaKind", "").ifBlank {
+                    when {
+                        mime.startsWith("image/") || fid.startsWith("img::") -> "image"
+                        mime.startsWith("audio/") -> "audio"
+                        else -> "video"
+                    }
+                }
                 val directUrl = f.optString("directUrl").takeIf { it.isNotBlank() }?.let(::unescapeUrl)
 
                 val encodedUrl = encodeLocalFormatSpec(
                     sourceUrl = sourceUrl,
                     formatId = fid,
                     requiresMerge = requiresMerge,
-                    directUrl = directUrl
+                    directUrl = directUrl,
+                    targetHeight = targetHeight,
+                    mediaKind = mediaKind
                 )
                 options.add(
                     MediaFormatOption(
@@ -312,94 +322,112 @@ class HybridExtractionEngine(
             )
         }
 
-        val pyOutcome = try {
-            val py = ensurePythonStarted()
-            val module = py.getModule("downloader")
-            val pyBridge: PyObject = PyObject.fromJava(bridge)
-            val resultJson = cookieVault.withTempCookieFile { cookieFile ->
-                module.callAttr(
-                    "download_media",
-                    spec.sourceUrl,
-                    stagingDir.absolutePath,
-                    spec.formatId,
-                    pyBridge,
-                    cookieFile?.absolutePath,
-                    maxRateBytesPerSec,
-                    cancelFlagFile.absolutePath,
-                    spec.requiresMerge,
-                    null
-                )?.toString().orEmpty()
-            }
-            if (resultJson.isBlank()) {
+        fun runPythonDownload(forceProgressive: Boolean): Pair<LocalDownloadOutcome, Boolean> {
+            return try {
+                val py = ensurePythonStarted()
+                val module = py.getModule("downloader")
+                val pyBridge: PyObject = PyObject.fromJava(bridge)
+                val resultJson = cookieVault.withTempCookieFile { cookieFile ->
+                    module.callAttr(
+                        "download_media",
+                        spec.sourceUrl,
+                        stagingDir.absolutePath,
+                        spec.formatId,
+                        pyBridge,
+                        cookieFile?.absolutePath,
+                        maxRateBytesPerSec,
+                        cancelFlagFile.absolutePath,
+                        if (forceProgressive) false else spec.requiresMerge,
+                        null,
+                        spec.targetHeight,
+                        forceProgressive,
+                        spec.mediaKind
+                    )?.toString().orEmpty()
+                }
+                if (resultJson.isBlank()) {
+                    LocalDownloadOutcome(
+                        ok = false,
+                        errorCode = "FORMAT_UNAVAILABLE",
+                        errorMessage = "Empty response from built-in engine."
+                    ) to false
+                } else {
+                    val obj = JSONObject(resultJson)
+                    if (!obj.optBoolean("ok", false)) {
+                        LocalDownloadOutcome(
+                            ok = false,
+                            errorCode = obj.optString("errorCode", "FORMAT_UNAVAILABLE"),
+                            errorMessage = LogSanitizer.sanitize(obj.optString("error", "Download failed"))
+                        ) to false
+                    } else {
+                        finalTargetFile.parentFile?.mkdirs()
+                        if (obj.optBoolean("needsMux", false)) {
+                            val vFile = File(obj.optString("videoPath"))
+                            val aFile = File(obj.optString("audioPath"))
+                            onProgress(
+                                LocalDownloadProgress("MERGING", maxDownloadedSeen.get(), maxTotalSeen.get(), 0L, 0L)
+                            )
+                            val muxResult = MediaMuxerProcessor.muxVideoAndAudio(vFile, aFile, finalTargetFile)
+                            runCatching { vFile.delete() }
+                            runCatching { aFile.delete() }
+                            muxResult.fold(
+                                onSuccess = {
+                                    LocalDownloadOutcome(
+                                        ok = true,
+                                        filePath = it.absolutePath,
+                                        bytesWritten = it.length()
+                                    ) to false
+                                },
+                                onFailure = { err ->
+                                    LocalDownloadOutcome(
+                                        ok = false,
+                                        errorCode = "FORMAT_UNAVAILABLE",
+                                        errorMessage = LogSanitizer.sanitize(err.localizedMessage ?: "Mux failed")
+                                    ) to true
+                                }
+                            )
+                        } else {
+                            val outFile = File(obj.optString("filePath"))
+                            if (finalTargetFile.exists()) finalTargetFile.delete()
+                            if (!outFile.renameTo(finalTargetFile)) {
+                                outFile.copyTo(finalTargetFile, overwrite = true)
+                                outFile.delete()
+                            }
+                            LocalDownloadOutcome(
+                                ok = true,
+                                filePath = finalTargetFile.absolutePath,
+                                bytesWritten = finalTargetFile.length()
+                            ) to false
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
                 LocalDownloadOutcome(
                     ok = false,
                     errorCode = "FORMAT_UNAVAILABLE",
-                    errorMessage = "Empty response from built-in engine."
-                )
-            } else {
-                val obj = JSONObject(resultJson)
-                if (!obj.optBoolean("ok", false)) {
-                    LocalDownloadOutcome(
-                        ok = false,
-                        errorCode = obj.optString("errorCode", "FORMAT_UNAVAILABLE"),
-                        errorMessage = LogSanitizer.sanitize(obj.optString("error", "Download failed"))
-                    )
-                } else {
-                    finalTargetFile.parentFile?.mkdirs()
-                    if (obj.optBoolean("needsMux", false)) {
-                        val vFile = File(obj.optString("videoPath"))
-                        val aFile = File(obj.optString("audioPath"))
-                        onProgress(
-                            LocalDownloadProgress("MERGING", maxDownloadedSeen.get(), maxTotalSeen.get(), 0L, 0L)
-                        )
-                        val muxResult = MediaMuxerProcessor.muxVideoAndAudio(vFile, aFile, finalTargetFile)
-                        runCatching { vFile.delete() }
-                        runCatching { aFile.delete() }
-                        muxResult.fold(
-                            onSuccess = {
-                                LocalDownloadOutcome(
-                                    ok = true,
-                                    filePath = it.absolutePath,
-                                    bytesWritten = it.length()
-                                )
-                            },
-                            onFailure = { err ->
-                                LocalDownloadOutcome(
-                                    ok = false,
-                                    errorCode = "FORMAT_UNAVAILABLE",
-                                    errorMessage = LogSanitizer.sanitize(err.localizedMessage ?: "Mux failed")
-                                )
-                            }
-                        )
-                    } else {
-                        val outFile = File(obj.optString("filePath"))
-                        if (finalTargetFile.exists()) finalTargetFile.delete()
-                        if (!outFile.renameTo(finalTargetFile)) {
-                            outFile.copyTo(finalTargetFile, overwrite = true)
-                            outFile.delete()
-                        }
-                        LocalDownloadOutcome(
-                            ok = true,
-                            filePath = finalTargetFile.absolutePath,
-                            bytesWritten = finalTargetFile.length()
-                        )
-                    }
-                }
+                    errorMessage = LogSanitizer.sanitize(t.localizedMessage ?: "Local engine error")
+                ) to false
             }
-        } catch (t: Throwable) {
-            LocalDownloadOutcome(
-                ok = false,
-                errorCode = "FORMAT_UNAVAILABLE",
-                errorMessage = LogSanitizer.sanitize(t.localizedMessage ?: "Local engine error")
-            )
         }
 
+        val (firstOutcome, shouldRetryProgressive) = runPythonDownload(forceProgressive = false)
+        if (firstOutcome.ok || cancelFlagFile.exists()) return@withContext firstOutcome
+
+        // If native muxing failed (e.g., server returned incompatible video codec), retry combined video+audio MP4
+        val pyOutcome = if (shouldRetryProgressive && spec.requiresMerge && !spec.mediaKind.equals("audio", true)) {
+            runPythonDownload(forceProgressive = true).first
+        } else {
+            firstOutcome
+        }
         if (pyOutcome.ok || cancelFlagFile.exists()) return@withContext pyOutcome
 
-        // Fallback to direct progressive URL via OkHttp if available and non-HLS/DASH
-        val directFallback = spec.directUrl?.takeIf { d ->
-            val lower = d.lowercase(Locale.US)
-            d.isNotBlank() && !lower.contains(".m3u8") && !lower.contains(".mpd")
+        // Fallback to direct progressive URL via OkHttp ONLY when it is NOT a silent video-only track
+        val directFallback = if (!spec.requiresMerge) {
+            spec.directUrl?.takeIf { d ->
+                val lower = d.lowercase(Locale.US)
+                d.isNotBlank() && !lower.contains(".m3u8") && !lower.contains(".mpd")
+            }
+        } else {
+            null
         }
         if (directFallback != null) {
             val directOutcome = downloadWithCdnProfiles(
@@ -533,7 +561,9 @@ class HybridExtractionEngine(
             sourceUrl: String,
             formatId: String,
             requiresMerge: Boolean,
-            directUrl: String?
+            directUrl: String?,
+            targetHeight: Int = 0,
+            mediaKind: String = ""
         ): String {
             val redundantDirect = !directUrl.isNullOrBlank() &&
                 (formatId == "img::$directUrl" || formatId == "direct_url::$directUrl")
@@ -542,6 +572,8 @@ class HybridExtractionEngine(
                 put("f", formatId)
                 put("m", requiresMerge)
                 if (!directUrl.isNullOrBlank() && !redundantDirect) put("d", directUrl)
+                if (targetHeight > 0) put("h", targetHeight)
+                if (mediaKind.isNotBlank()) put("k", mediaKind)
             }.toString()
             return LOCAL_URI_PREFIX + payload
         }
@@ -554,7 +586,9 @@ class HybridExtractionEngine(
                     sourceUrl = obj.getString("s"),
                     formatId = obj.getString("f"),
                     requiresMerge = obj.optBoolean("m", false),
-                    directUrl = obj.optString("d").takeIf { it.isNotBlank() }
+                    directUrl = obj.optString("d").takeIf { it.isNotBlank() },
+                    targetHeight = obj.optInt("h", 0).coerceAtLeast(0),
+                    mediaKind = obj.optString("k", "")
                 )
             }.getOrNull()
         }
@@ -585,6 +619,8 @@ data class LocalEngineFormatSpec(
     val sourceUrl: String,
     val formatId: String,
     val requiresMerge: Boolean,
-    val directUrl: String?
+    val directUrl: String?,
+    val targetHeight: Int = 0,
+    val mediaKind: String = ""
 )
 

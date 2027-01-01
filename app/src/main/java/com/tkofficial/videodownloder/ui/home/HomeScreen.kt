@@ -9,10 +9,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +28,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -91,7 +99,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -146,8 +157,7 @@ fun HomeScreen(
     onOpenVault: () -> Unit,
     onOpenStorageAnalyzer: () -> Unit,
     onOpenHistory: () -> Unit,
-    onPlayVideo: (uri: String, title: String) -> Unit,
-    onOpenEngineSettings: () -> Unit = onOpenSettings
+    onPlayVideo: (uri: String, title: String) -> Unit
 ) {
     val context = LocalContext.current
     val tokens = LocalVaTokens.current
@@ -255,8 +265,7 @@ fun HomeScreen(
         item(key = "home_smart_downloader", contentType = "downloader") {
             HomeSmartDownloaderSection(
                 viewModel = viewModel,
-                onScheduleOption = { media, opt -> scheduleTarget = media to opt },
-                onOpenEngineSettings = onOpenEngineSettings
+                onScheduleOption = { media, opt -> scheduleTarget = media to opt }
             )
         }
 
@@ -495,16 +504,19 @@ private fun HomeHeaderRow(
                 )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            VaIconButton(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            HeaderHighlightIconBtn(
                 onClick = onToggleSearch,
-                modifier = Modifier.size(48.dp).testTag("home_search_btn")
+                testTag = "home_search_btn"
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.cd_search), tint = tokens.iconTint)
+                Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.cd_search), tint = tokens.iconTint, modifier = Modifier.size(20.dp))
             }
-            VaIconButton(
+            HeaderHighlightIconBtn(
                 onClick = onOpenNotifications,
-                modifier = Modifier.size(48.dp).testTag("home_notifications_btn")
+                testTag = "home_notifications_btn"
             ) {
                 BadgedBox(
                     badge = {
@@ -513,21 +525,48 @@ private fun HomeHeaderRow(
                         }
                     }
                 ) {
-                    Icon(Icons.Rounded.Notifications, contentDescription = stringResource(R.string.cd_notifications), tint = tokens.iconTint)
+                    Icon(Icons.Rounded.Notifications, contentDescription = stringResource(R.string.cd_notifications), tint = tokens.iconTint, modifier = Modifier.size(20.dp))
                 }
             }
-            VaIconButton(
+            HeaderHighlightIconBtn(
                 onClick = onOpenProfile,
-                modifier = Modifier.size(48.dp).testTag("home_profile_btn")
+                testTag = "home_profile_btn"
             ) {
-                Icon(Icons.Rounded.Person, contentDescription = stringResource(R.string.cd_profile), tint = tokens.iconTint)
+                Icon(Icons.Rounded.Person, contentDescription = stringResource(R.string.cd_profile), tint = tokens.iconTint, modifier = Modifier.size(20.dp))
             }
-            VaIconButton(
+            HeaderHighlightIconBtn(
                 onClick = onOpenSettings,
-                modifier = Modifier.size(48.dp).testTag("home_settings_btn")
+                testTag = "home_settings_btn"
             ) {
-                Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.cd_settings), tint = tokens.iconTint)
+                Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.cd_settings), tint = tokens.iconTint, modifier = Modifier.size(20.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun HeaderHighlightIconBtn(
+    onClick: () -> Unit,
+    testTag: String,
+    content: @Composable () -> Unit
+) {
+    val tokens = LocalVaTokens.current
+    val shape = RoundedCornerShape(12.dp)
+    VaIconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(48.dp)
+            .testTag(testTag)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(shape)
+                .background(tokens.elevatedSurface.copy(alpha = 0.85f), shape)
+                .border(1.dp, tokens.primaryAccent.copy(alpha = 0.42f), shape),
+            contentAlignment = Alignment.Center
+        ) {
+            content()
         }
     }
 }
@@ -557,12 +596,10 @@ private fun HomeSearchBar(viewModel: HomeViewModel) {
 @Composable
 private fun HomeSmartDownloaderSection(
     viewModel: HomeViewModel,
-    onScheduleOption: (AnalyzedMedia, MediaFormatOption) -> Unit,
-    onOpenEngineSettings: () -> Unit
+    onScheduleOption: (AnalyzedMedia, MediaFormatOption) -> Unit
 ) {
     val context = LocalContext.current
     val tokens = LocalVaTokens.current
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val urlInput by viewModel.urlInput.collectAsStateWithLifecycle()
     val batchMode by viewModel.batchMode.collectAsStateWithLifecycle()
     val analysisState by viewModel.analysisState.collectAsStateWithLifecycle()
@@ -570,7 +607,6 @@ private fun HomeSmartDownloaderSection(
     val analysisStatusText by viewModel.analysisStatusText.collectAsStateWithLifecycle()
     val isBatchProcessing by viewModel.isBatchProcessing.collectAsStateWithLifecycle()
     val isEnqueuing by viewModel.isEnqueuing.collectAsStateWithLifecycle()
-    val isLocalEngine = settings.downloaderEngineMode == DownloaderEngineMode.LOCAL_ENGINE
 
     VaCard(highlighted = true) {
         Row(
@@ -592,64 +628,33 @@ private fun HomeSmartDownloaderSection(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
+        // Highlighted Single / Batch URL Segmented Control (Engine switcher now lives exclusively in API Management)
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(tokens.smallRadius))
+                .background(tokens.background.copy(alpha = 0.6f))
+                .border(1.dp, tokens.borderSubtle, RoundedCornerShape(tokens.smallRadius))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = !batchMode,
-                    onClick = { viewModel.setBatchMode(false) },
-                    label = { Text(stringResource(R.string.mode_single_link)) },
-                    modifier = Modifier.testTag("single_mode_chip")
-                )
-                FilterChip(
-                    selected = batchMode,
-                    onClick = { viewModel.setBatchMode(true) },
-                    label = { Text(stringResource(R.string.mode_batch_links)) },
-                    modifier = Modifier.testTag("batch_mode_chip")
-                )
-            }
-            VaIconButton(
-                onClick = onOpenEngineSettings,
-                modifier = Modifier.size(48.dp).testTag("home_engine_settings_btn")
-            ) {
-                Icon(
-                    Icons.Rounded.Settings,
-                    contentDescription = stringResource(R.string.engine_mode_title),
-                    tint = tokens.iconTint
-                )
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FilterChip(
-                selected = !isLocalEngine,
-                onClick = { viewModel.setDownloaderEngineMode(DownloaderEngineMode.API_LINK) },
-                label = { Text(stringResource(R.string.engine_mode_api_btn)) },
-                modifier = Modifier.testTag("home_engine_api_chip")
+            HomeModeTogglePill(
+                label = stringResource(R.string.mode_single_link),
+                selected = !batchMode,
+                onClick = { viewModel.setBatchMode(false) },
+                modifier = Modifier.weight(1f).testTag("single_mode_chip")
             )
-            FilterChip(
-                selected = isLocalEngine,
-                onClick = { viewModel.setDownloaderEngineMode(DownloaderEngineMode.LOCAL_ENGINE) },
-                label = { Text(stringResource(R.string.engine_mode_local_btn)) },
-                modifier = Modifier.testTag("home_engine_local_chip")
+            HomeModeTogglePill(
+                label = stringResource(R.string.mode_batch_links),
+                selected = batchMode,
+                onClick = { viewModel.setBatchMode(true) },
+                modifier = Modifier.weight(1f).testTag("batch_mode_chip")
             )
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
         OutlinedTextField(
             value = urlInput,
@@ -668,7 +673,10 @@ private fun HomeSmartDownloaderSection(
             maxLines = if (batchMode) 5 else 1,
             shape = RoundedCornerShape(tokens.smallRadius),
             trailingIcon = {
-                Row {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(end = 4.dp)
+                ) {
                     VaIconButton(
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -677,14 +685,42 @@ private fun HomeSmartDownloaderSection(
                         },
                         modifier = Modifier.testTag("paste_url_btn")
                     ) {
-                        Icon(Icons.Rounded.ContentPaste, contentDescription = stringResource(R.string.btn_paste), tint = tokens.iconTint)
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(tokens.primaryAccent.copy(alpha = 0.16f))
+                                .border(1.dp, tokens.primaryAccent.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.ContentPaste,
+                                contentDescription = stringResource(R.string.btn_paste),
+                                tint = tokens.primaryAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                     if (urlInput.isNotEmpty()) {
                         VaIconButton(
                             onClick = { viewModel.clearAnalysis() },
                             modifier = Modifier.testTag("clear_url_btn")
                         ) {
-                            Icon(Icons.Rounded.Clear, contentDescription = stringResource(R.string.btn_clear))
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(tokens.danger.copy(alpha = 0.14f))
+                                    .border(1.dp, tokens.danger.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Clear,
+                                    contentDescription = stringResource(R.string.btn_clear),
+                                    tint = tokens.danger,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -736,6 +772,7 @@ private fun HomeSmartDownloaderSection(
                                 media = st.data,
                                 isStarting = isEnqueuing,
                                 onDownloadOption = { opt -> viewModel.enqueueAnalyzedOption(st.data, opt, 0L) },
+                                onDownloadMultiple = { opts -> viewModel.enqueueMultipleOptions(st.data, opts) },
                                 onScheduleOption = { opt -> onScheduleOption(st.data, opt) }
                             )
                         }
@@ -745,6 +782,65 @@ private fun HomeSmartDownloaderSection(
             }
         }
 
+    }
+}
+
+@Composable
+private fun HomeModeTogglePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalVaTokens.current
+    val scale by animateFloatAsState(
+        targetValue = if (selected && !tokens.reduceMotion) 1.02f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "home_mode_scale"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(if (tokens.reduceMotion) 0 else 160),
+        label = "home_mode_fg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) tokens.tertiaryAccent.copy(alpha = 0.7f) else Color.Transparent,
+        animationSpec = tween(if (tokens.reduceMotion) 0 else 160),
+        label = "home_mode_border"
+    )
+    val shape = RoundedCornerShape((tokens.smallRadius - 2.dp).coerceAtLeast(8.dp))
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .graphicsLayer {
+                if (!tokens.reduceMotion) {
+                    scaleX = scale
+                    scaleY = scale
+                }
+            }
+            .let { m ->
+                if (selected) m.shadow(6.dp, shape, spotColor = tokens.primaryAccent) else m
+            }
+            .clip(shape)
+            .background(
+                brush = if (selected) tokens.heroGradient else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)),
+                shape = shape
+            )
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -949,22 +1045,51 @@ private fun HomeQuickAccessSection(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(quickItems, key = { it.key }, contentType = { "quick_access" }) { item ->
                 val isSelectedFilter = item.filterCat != null && filterCategory == item.filterCat
+                val accent = when (item.key) {
+                    "video" -> tokens.primaryAccent
+                    "audio" -> tokens.tertiaryAccent
+                    "image" -> tokens.secondaryAccent
+                    "vault" -> tokens.warning
+                    "studio" -> tokens.success
+                    else -> tokens.iconTint
+                }
                 VaCard(
                     onClick = item.onClick,
                     highlighted = isSelectedFilter,
-                    lightweight = true,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    modifier = Modifier.width(88.dp)
+                    lightweight = !isSelectedFilter,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                    modifier = Modifier.width(92.dp)
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(item.icon, contentDescription = item.label, tint = tokens.iconTint, modifier = Modifier.size(26.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(accent.copy(alpha = if (isSelectedFilter) 0.28f else 0.14f))
+                                .border(
+                                    1.dp,
+                                    accent.copy(alpha = if (isSelectedFilter) 0.9f else 0.35f),
+                                    RoundedCornerShape(12.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                item.icon,
+                                contentDescription = item.label,
+                                tint = accent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = item.label,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelectedFilter) FontWeight.Bold else FontWeight.SemiBold
+                            ),
+                            color = if (isSelectedFilter) accent else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -988,7 +1113,7 @@ private fun HomeStatsCard(viewModel: HomeViewModel) {
         Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             StatMiniBlock(stringResource(R.string.stat_active), activeCount.toString(), tokens.primaryAccent, Modifier.weight(1f))
             StatMiniBlock(stringResource(R.string.stat_queued), queueCount.toString(), tokens.warning, Modifier.weight(1f))
@@ -1013,33 +1138,56 @@ private fun HomeDownloadsTabRow(viewModel: HomeViewModel) {
         DownloadManagerTab.COMPLETED to "${stringResource(R.string.tab_completed)} ($completedCount)",
         DownloadManagerTab.FAILED to "${stringResource(R.string.tab_failed)} ($failedCount)"
     )
-    TabRow(
-        selectedTabIndex = selectedTab.ordinal,
-        containerColor = tokens.cardSurface,
-        contentColor = tokens.primaryAccent,
-        modifier = Modifier.clip(RoundedCornerShape(tokens.smallRadius))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(tokens.smallRadius))
+            .background(tokens.cardSurface)
+            .border(1.dp, tokens.borderSubtle, RoundedCornerShape(tokens.smallRadius))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         tabs.forEach { (tab, title) ->
-            Tab(
-                selected = selectedTab == tab,
-                onClick = { viewModel.selectTab(tab) },
-                modifier = Modifier.testTag("dm_tab_${tab.name.lowercase()}")
+            val isSelected = selectedTab == tab
+            val tabColor = when (tab) {
+                DownloadManagerTab.ACTIVE -> tokens.primaryAccent
+                DownloadManagerTab.QUEUE -> tokens.warning
+                DownloadManagerTab.COMPLETED -> tokens.success
+                DownloadManagerTab.FAILED -> tokens.danger
+            }
+            val bg by animateColorAsState(
+                targetValue = if (isSelected) tabColor.copy(alpha = 0.22f) else Color.Transparent,
+                animationSpec = tween(if (tokens.reduceMotion) 0 else 160),
+                label = "dm_tab_bg"
+            )
+            val border by animateColorAsState(
+                targetValue = if (isSelected) tabColor.copy(alpha = 0.85f) else Color.Transparent,
+                animationSpec = tween(if (tokens.reduceMotion) 0 else 160),
+                label = "dm_tab_border"
+            )
+            val shape = RoundedCornerShape((tokens.smallRadius - 3.dp).coerceAtLeast(8.dp))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(shape)
+                    .background(bg, shape)
+                    .border(1.dp, border, shape)
+                    .clickable { viewModel.selectTab(tab) }
+                    .testTag("dm_tab_${tab.name.lowercase()}")
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = title,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (selectedTab == tab) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        color = if (selectedTab == tab) tokens.primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = title,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    color = if (isSelected) tabColor else MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -1047,126 +1195,17 @@ private fun HomeDownloadsTabRow(viewModel: HomeViewModel) {
 
 @Composable
 private fun StatMiniBlock(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = value, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.Bold)
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun AnalyzedMediaPreview(
-    media: AnalyzedMedia,
-    isStarting: Boolean,
-    onDownloadOption: (MediaFormatOption) -> Unit,
-    onScheduleOption: (MediaFormatOption) -> Unit
-) {
-    val tokens = LocalVaTokens.current
-    var selectedOption by remember(media.sourceUrl) { mutableStateOf(media.options.first()) }
-
-    VaCard(contentPadding = PaddingValues(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(68.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(tokens.elevatedSurface),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = when (media.mediaCategory) {
-                        MediaCategory.VIDEO -> Icons.Rounded.VideoFile
-                        MediaCategory.AUDIO -> Icons.Rounded.AudioFile
-                        MediaCategory.IMAGE -> Icons.Rounded.Image
-                        else -> Icons.Rounded.Download
-                    },
-                    contentDescription = null,
-                    tint = tokens.iconTint
-                )
-                if (!media.thumbnailUrl.isNullOrBlank()) {
-                    val thumbCtx = LocalContext.current
-                    val thumbReq = remember(media.thumbnailUrl) {
-                        ImageRequest.Builder(thumbCtx)
-                            .data(media.thumbnailUrl)
-                            .allowRgb565(true)
-                            .size(256)
-                            .crossfade(true)
-                            .build()
-                    }
-                    AsyncImage(
-                        model = thumbReq,
-                        contentDescription = media.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(media.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${media.platform} • ${media.mimeType}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    VaStatusChip(
-                        label = selectedOption.quality,
-                        color = tokens.primaryAccent
-                    )
-                    VaStatusChip(
-                        label = if (media.supportsRange) stringResource(R.string.range_supported) else stringResource(R.string.range_unsupported),
-                        color = if (media.supportsRange) tokens.success else tokens.warning
-                    )
-                }
-            }
-        }
-
-        if (media.options.size > 1) {
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                media.options.forEach { opt ->
-                    val chipText = if (opt.label.contains(opt.quality, ignoreCase = true)) {
-                        opt.label
-                    } else {
-                        "${opt.quality} • ${opt.label}"
-                    }
-                    FilterChip(
-                        selected = selectedOption.id == opt.id,
-                        onClick = { selectedOption = opt },
-                        label = { Text(chipText, maxLines = 1) }
-                    )
-                }
-            }
-        }
-
-        media.analysisNotes?.let { note ->
-            Spacer(Modifier.height(6.dp))
-            Text(note, style = MaterialTheme.typography.bodyMedium, color = tokens.warning)
-        }
-
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            VaPrimaryButton(
-                text = if (isStarting) stringResource(R.string.download_starting_anim) else stringResource(R.string.btn_download_now),
-                icon = Icons.Rounded.Download,
-                enabled = !isStarting,
-                onClick = { onDownloadOption(selectedOption) },
-                modifier = Modifier.weight(1f),
-                testTag = "confirm_download_btn"
-            )
-            VaOutlinedButton(
-                onClick = { onScheduleOption(selectedOption) },
-                enabled = !isStarting,
-                modifier = Modifier.height(50.dp),
-                shape = RoundedCornerShape(tokens.smallRadius)
-            ) {
-                Icon(Icons.Rounded.Schedule, contentDescription = stringResource(R.string.btn_schedule_download))
-            }
-        }
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(color.copy(alpha = 0.12f), shape)
+            .border(1.dp, color.copy(alpha = 0.36f), shape)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(text = value, style = MaterialTheme.typography.titleMedium, color = color, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1374,11 +1413,21 @@ private fun ActionIconBtn(
     onClick: () -> Unit,
     tint: Color = LocalVaTokens.current.iconTint
 ) {
+    val shape = RoundedCornerShape(10.dp)
     VaIconButton(
         onClick = onClick,
         animatePress = false,
         modifier = Modifier.size(48.dp)
     ) {
-        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(20.dp))
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(shape)
+                .background(tint.copy(alpha = 0.13f), shape)
+                .border(1.dp, tint.copy(alpha = 0.35f), shape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(18.dp))
+        }
     }
 }

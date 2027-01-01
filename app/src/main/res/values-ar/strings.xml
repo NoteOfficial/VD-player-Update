@@ -738,4 +738,19 @@
     <string name="engine_switched_local">تم التبديل إلى وضع المحرك المدمج.</string>
     <string name="cookie_vault_pick_platform">اختر منصة تسجيل الدخول</string>
     <string name="cookie_vault_close">إغلاق</string>
+    <string name="media_tab_video">فيديو</string>
+    <string name="media_tab_picture">صور</string>
+    <string name="media_tab_audio">صوت</string>
+    <string name="pic_mode_single">واحدة</string>
+    <string name="pic_mode_multi">تحديد متعدد</string>
+    <string name="pic_mode_all">كل الصور</string>
+    <string name="btn_download_photo">تنزيل الصورة</string>
+    <string name="btn_download_selected">تنزيل المحدد (%1$d)</string>
+    <string name="btn_download_all_photos">تنزيل الكل (%1$d)</string>
+    <string name="btn_download_audio">تنزيل الصوت</string>
+    <string name="label_choose_video_quality">اختر جودة الفيديو</string>
+    <string name="label_choose_audio_quality">اختر جودة الصوت</string>
+    <string name="label_choose_photos">اختر الصور</string>
+    <string name="label_with_audio">مع صوت</string>
+    <string name="msg_multi_queued">تمت إضافة %1$d عناصر إلى التنزيل (%2$d تم تخطيها).</string>
 </resources>

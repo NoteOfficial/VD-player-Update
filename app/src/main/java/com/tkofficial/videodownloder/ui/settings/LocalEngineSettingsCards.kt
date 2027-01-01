@@ -72,19 +72,8 @@ fun DownloaderEngineModeCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (!isLocal) {
+            if (isLocal) {
                 VaButton(
-                    onClick = { onSelectMode(DownloaderEngineMode.API_LINK) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("engine_mode_api_btn")
-                ) {
-                    Icon(Icons.Rounded.Api, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.engine_mode_api_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                VaOutlinedButton(
                     onClick = { onSelectMode(DownloaderEngineMode.LOCAL_ENGINE) },
                     modifier = Modifier
                         .weight(1f)
@@ -94,20 +83,20 @@ fun DownloaderEngineModeCard(
                     Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.engine_mode_local_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                VaOutlinedButton(
+                    onClick = { onSelectMode(DownloaderEngineMode.API_LINK) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("engine_mode_api_btn")
+                ) {
+                    Icon(Icons.Rounded.Api, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.engine_mode_api_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             } else {
                 VaOutlinedButton(
-                    onClick = { onSelectMode(DownloaderEngineMode.API_LINK) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 48.dp)
-                        .testTag("engine_mode_api_btn")
-                ) {
-                    Icon(Icons.Rounded.Api, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.engine_mode_api_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                VaButton(
                     onClick = { onSelectMode(DownloaderEngineMode.LOCAL_ENGINE) },
                     modifier = Modifier
                         .weight(1f)
@@ -117,6 +106,17 @@ fun DownloaderEngineModeCard(
                     Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.engine_mode_local_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                VaButton(
+                    onClick = { onSelectMode(DownloaderEngineMode.API_LINK) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("engine_mode_api_btn")
+                ) {
+                    Icon(Icons.Rounded.Api, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.engine_mode_api_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

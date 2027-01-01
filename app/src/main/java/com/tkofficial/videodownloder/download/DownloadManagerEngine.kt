@@ -142,15 +142,22 @@ class DownloadManagerEngine(
         latestSettings = settings
         if (settings.duplicateCheckEnabled) {
             val isLocalSpec = option.downloadUrl.startsWith(HybridExtractionEngine.LOCAL_URI_PREFIX)
+            val newLocalSpec = if (isLocalSpec) HybridExtractionEngine.decodeLocalFormatSpec(option.downloadUrl) else null
             val normSource = FormatUtils.normalizeComparableUrl(analyzed.sourceUrl)
             val normResolved = if (isLocalSpec) "" else FormatUtils.normalizeComparableUrl(option.downloadUrl)
             val existing = downloadDao.getExistingActiveOrCompleted().firstOrNull { item ->
-                val sameResolved = item.resolvedUrl == option.downloadUrl ||
-                    (normResolved.isNotBlank() &&
-                        !item.resolvedUrl.startsWith(HybridExtractionEngine.LOCAL_URI_PREFIX) &&
-                        FormatUtils.normalizeComparableUrl(item.resolvedUrl) == normResolved)
+                if (item.resolvedUrl == option.downloadUrl) return@firstOrNull true
+                if (isLocalSpec && newLocalSpec != null) {
+                    val itemLocalSpec = HybridExtractionEngine.decodeLocalFormatSpec(item.resolvedUrl)
+                    return@firstOrNull itemLocalSpec != null &&
+                        FormatUtils.normalizeComparableUrl(itemLocalSpec.sourceUrl) == normSource &&
+                        itemLocalSpec.formatId == newLocalSpec.formatId
+                }
+                val sameResolved = normResolved.isNotBlank() &&
+                    !item.resolvedUrl.startsWith(HybridExtractionEngine.LOCAL_URI_PREFIX) &&
+                    FormatUtils.normalizeComparableUrl(item.resolvedUrl) == normResolved
                 val sameSourceAndMime = (item.url == analyzed.sourceUrl ||
-                    (!isLocalSpec && item.url == option.downloadUrl) ||
+                    item.url == option.downloadUrl ||
                     (normSource.isNotBlank() && FormatUtils.normalizeComparableUrl(item.url) == normSource)) &&
                     item.mimeType.equals(option.mimeType, ignoreCase = true)
                 sameResolved || sameSourceAndMime
@@ -165,7 +172,13 @@ class DownloadManagerEngine(
 
         val category = FormatUtils.classifyMimeType(option.mimeType, analyzed.title)
         val ext = FormatUtils.extensionFromMime(option.mimeType)
-        val cleanName = FormatUtils.sanitizeFileName(analyzed.title, ext)
+        val suffix = option.quality.replace(Regex("[^A-Za-z0-9]"), "").take(10)
+        val baseTitle = if (category == MediaCategory.IMAGE || suffix.isBlank()) {
+            analyzed.title
+        } else {
+            "${analyzed.title}_$suffix"
+        }
+        val cleanName = FormatUtils.sanitizeFileName(baseTitle, ext)
         val displayTitle = FormatUtils.cleanDisplayTitle(analyzed.title, cleanName.substringBeforeLast('.'))
         val targetDir = FormatUtils.getAppSubDir(context, category)
         val targetFile = if (settings.autoRenameDuplicates) {
@@ -532,7 +545,7 @@ class DownloadManagerEngine(
                 }
 
                 var downloadedSoFar = if (isResuming206) existingBytes else 0L
-                val buffer = ByteArray(64 * 1024)
+                val buffer = ByteArray(128 * 1024)
                 var lastUiUpdateMs = System.currentTimeMillis()
                 var lastDbBytes = downloadedSoFar
                 var lastNotifUpdateMs = 0L
@@ -544,7 +557,7 @@ class DownloadManagerEngine(
                     if (partFile.exists()) partFile.delete()
                     null
                 }
-                val bos = if (raf == null) BufferedOutputStream(FileOutputStream(partFile, false), 64 * 1024) else null
+                val bos = if (raf == null) BufferedOutputStream(FileOutputStream(partFile, false), 128 * 1024) else null
 
                 try {
                     bodyStream.use { input ->
@@ -575,7 +588,7 @@ class DownloadManagerEngine(
 
                             val now = System.currentTimeMillis()
                             val deltaBytes = downloadedSoFar - lastDbBytes
-                            if (now - lastUiUpdateMs >= 1200L && deltaBytes >= 16_384L) {
+                            if (now - lastUiUpdateMs >= 700L && deltaBytes >= 16_384L) {
                                 val elapsedSec = ((now - lastUiUpdateMs).coerceAtLeast(1L)) / 1000.0
                                 val speed = (bytesInWindow / elapsedSec).toLong()
                                 val eta = if (totalBytes > downloadedSoFar && speed > 0L) {

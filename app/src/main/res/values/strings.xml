@@ -762,4 +762,19 @@
     <string name="engine_switched_local">Switched to Built-in Code Engine mode.</string>
     <string name="cookie_vault_pick_platform">Choose Sign-In Platform</string>
     <string name="cookie_vault_close">Close</string>
+    <string name="media_tab_video">Video</string>
+    <string name="media_tab_picture">Picture</string>
+    <string name="media_tab_audio">Audio</string>
+    <string name="pic_mode_single">Single</string>
+    <string name="pic_mode_multi">Select Multi</string>
+    <string name="pic_mode_all">All Photos</string>
+    <string name="btn_download_photo">Download Photo</string>
+    <string name="btn_download_selected">Download Selected (%1$d)</string>
+    <string name="btn_download_all_photos">Download All (%1$d)</string>
+    <string name="btn_download_audio">Download Audio</string>
+    <string name="label_choose_video_quality">Choose Video Quality</string>
+    <string name="label_choose_audio_quality">Choose Audio Quality</string>
+    <string name="label_choose_photos">Choose Photos</string>
+    <string name="label_with_audio">With Audio</string>
+    <string name="msg_multi_queued">Queued %1$d items (%2$d skipped).</string>
 </resources>

@@ -99,14 +99,31 @@ class LocalEngineCoreTest {
     }
 
     @Test
-    fun `downloaderEngineMode defaults to API_LINK and persists LOCAL_ENGINE cleanly`() = runTest {
+    fun `downloaderEngineMode defaults to LOCAL_ENGINE and persists API_LINK cleanly`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repo = PreferencesRepository(context)
-        assertEquals(DownloaderEngineMode.API_LINK, repo.settingsFlow.first().downloaderEngineMode)
+        assertEquals(DownloaderEngineMode.LOCAL_ENGINE, repo.settingsFlow.first().downloaderEngineMode)
 
-        repo.updateSettings { it.copy(downloaderEngineMode = DownloaderEngineMode.LOCAL_ENGINE) }
+        repo.updateSettings { it.copy(downloaderEngineMode = DownloaderEngineMode.API_LINK) }
         val reloaded = PreferencesRepository(context).settingsFlow.first()
-        assertEquals(DownloaderEngineMode.LOCAL_ENGINE, reloaded.downloaderEngineMode)
+        assertEquals(DownloaderEngineMode.API_LINK, reloaded.downloaderEngineMode)
+    }
+
+    @Test
+    fun `local format spec preserves targetHeight and mediaKind`() {
+        val encoded = HybridExtractionEngine.encodeLocalFormatSpec(
+            sourceUrl = "https://www.youtube.com/watch?v=abc123",
+            formatId = "137",
+            requiresMerge = true,
+            directUrl = null,
+            targetHeight = 1080,
+            mediaKind = "video"
+        )
+        val decoded = HybridExtractionEngine.decodeLocalFormatSpec(encoded)
+        assertNotNull(decoded)
+        assertEquals(1080, decoded!!.targetHeight)
+        assertEquals("video", decoded.mediaKind)
+        assertTrue(decoded.requiresMerge)
     }
 
     @Test

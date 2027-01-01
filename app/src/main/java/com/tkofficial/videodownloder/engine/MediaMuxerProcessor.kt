@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import java.io.File
 import java.nio.ByteBuffer
 
@@ -74,8 +75,10 @@ object MediaMuxerProcessor {
             ).coerceAtMost(MAX_BUFFER_BYTES)
 
             val buffer = ByteBuffer.allocateDirect(maxInput)
-            copyTrack(videoExtractor, muxer, muxVideoTrack, buffer)
-            copyTrack(audioExtractor, muxer, muxAudioTrack, buffer)
+            val videoSamples = copyTrack(videoExtractor, muxer, muxVideoTrack, buffer)
+            val audioSamples = copyTrack(audioExtractor, muxer, muxAudioTrack, buffer)
+            if (videoSamples <= 0) error("FORMAT_UNAVAILABLE: Video track was empty")
+            if (audioSamples <= 0) error("FORMAT_UNAVAILABLE: Audio track was empty")
 
             muxer.stop()
             outputFile
@@ -111,7 +114,9 @@ object MediaMuxerProcessor {
         if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
             muxFlags = muxFlags or MediaCodec.BUFFER_FLAG_KEY_FRAME
         }
-        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0
+        ) {
             muxFlags = muxFlags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
         }
         return muxFlags
@@ -122,15 +127,22 @@ object MediaMuxerProcessor {
         muxer: MediaMuxer,
         trackIndex: Int,
         buffer: ByteBuffer
-    ) {
+    ): Int {
         val info = MediaCodec.BufferInfo()
+        var basePtsUs = -1L
         var lastPtsUs = -1L
+        var count = 0
         while (true) {
             buffer.clear()
             val sampleSize = extractor.readSampleData(buffer, 0)
             if (sampleSize < 0) break
-            var pts = extractor.sampleTime
-            if (pts < 0L) pts = (lastPtsUs + 1L).coerceAtLeast(0L)
+            val rawPts = extractor.sampleTime
+            var pts = if (rawPts >= 0L) {
+                if (basePtsUs < 0L) basePtsUs = rawPts
+                (rawPts - basePtsUs).coerceAtLeast(0L)
+            } else {
+                (lastPtsUs + 1L).coerceAtLeast(0L)
+            }
             if (lastPtsUs >= 0L && pts <= lastPtsUs) {
                 pts = lastPtsUs + 1L
             }
@@ -141,7 +153,9 @@ object MediaMuxerProcessor {
             info.presentationTimeUs = pts
             info.flags = mapExtractorFlagsToMuxerFlags(extractor.sampleFlags)
             muxer.writeSampleData(trackIndex, buffer, info)
+            count++
             extractor.advance()
         }
+        return count
     }
 }

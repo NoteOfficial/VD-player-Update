@@ -94,8 +94,8 @@ data class AppSettings(
     // Multi-platform encrypted API slots (All-in-One, TikTok, YouTube, Instagram, Facebook, Snapchat)
     val platformApis: Map<ApiPlatformSlot, PlatformApiEntry> = emptyMap(),
 
-    // Dual downloader engine switcher (default keeps existing Link API behavior until switched)
-    val downloaderEngineMode: DownloaderEngineMode = DownloaderEngineMode.API_LINK,
+    // Dual downloader engine switcher (defaults to Built-in Engine; switch to Link API in API Management)
+    val downloaderEngineMode: DownloaderEngineMode = DownloaderEngineMode.LOCAL_ENGINE,
 
     // Privacy & Security
     val appLockEnabled: Boolean = false,
@@ -310,8 +310,8 @@ class PreferencesRepository(private val context: Context) {
             encryptedExtractorApiKey = prefs[Keys.EXTRACTOR_KEY_ENC] ?: "",
             platformApis = platformApis,
             downloaderEngineMode = runCatching {
-                DownloaderEngineMode.valueOf(prefs[Keys.DOWNLOADER_ENGINE_MODE] ?: DownloaderEngineMode.API_LINK.name)
-            }.getOrDefault(DownloaderEngineMode.API_LINK),
+                DownloaderEngineMode.valueOf(prefs[Keys.DOWNLOADER_ENGINE_MODE] ?: DownloaderEngineMode.LOCAL_ENGINE.name)
+            }.getOrDefault(DownloaderEngineMode.LOCAL_ENGINE),
             appLockEnabled = prefs[Keys.APP_LOCK] ?: false,
             biometricEnabled = prefs[Keys.BIOMETRIC] ?: false,
             autoLockSeconds = prefs[Keys.AUTO_LOCK_SEC] ?: 60,
@@ -375,8 +375,8 @@ class PreferencesRepository(private val context: Context) {
                 encryptedExtractorApiKey = prefs[Keys.EXTRACTOR_KEY_ENC] ?: "",
                 platformApis = decodePlatformApis(prefs[Keys.PLATFORM_APIS_JSON]),
                 downloaderEngineMode = runCatching {
-                    DownloaderEngineMode.valueOf(prefs[Keys.DOWNLOADER_ENGINE_MODE] ?: DownloaderEngineMode.API_LINK.name)
-                }.getOrDefault(DownloaderEngineMode.API_LINK),
+                    DownloaderEngineMode.valueOf(prefs[Keys.DOWNLOADER_ENGINE_MODE] ?: DownloaderEngineMode.LOCAL_ENGINE.name)
+                }.getOrDefault(DownloaderEngineMode.LOCAL_ENGINE),
                 appLockEnabled = prefs[Keys.APP_LOCK] ?: false,
                 biometricEnabled = prefs[Keys.BIOMETRIC] ?: false,
                 autoLockSeconds = prefs[Keys.AUTO_LOCK_SEC] ?: 60,

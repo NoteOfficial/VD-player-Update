@@ -738,4 +738,19 @@
     <string name="engine_switched_local">इनबिल्ट कोड इंजन मोड सक्रिय किया गया।</string>
     <string name="cookie_vault_pick_platform">साइन-इन प्लेटफ़ॉर्म चुनें</string>
     <string name="cookie_vault_close">बंद करें</string>
+    <string name="media_tab_video">वीडियो</string>
+    <string name="media_tab_picture">फोटो</string>
+    <string name="media_tab_audio">ऑडियो</string>
+    <string name="pic_mode_single">सिंगल</string>
+    <string name="pic_mode_multi">कई फोटो चुनें</string>
+    <string name="pic_mode_all">सभी फोटो</string>
+    <string name="btn_download_photo">फोटो डाउनलोड करें</string>
+    <string name="btn_download_selected">चुनी हुई डाउनलोड (%1$d)</string>
+    <string name="btn_download_all_photos">सभी डाउनलोड (%1$d)</string>
+    <string name="btn_download_audio">ऑडियो डाउनलोड करें</string>
+    <string name="label_choose_video_quality">वीडियो क्वालिटी चुनें</string>
+    <string name="label_choose_audio_quality">ऑडियो क्वालिटी चुनें</string>
+    <string name="label_choose_photos">फोटो चुनें</string>
+    <string name="label_with_audio">ऑडियो सहित</string>
+    <string name="msg_multi_queued">%1$d आइटम डाउनलोड में जोड़े गए (%2$d छोड़े गए)।</string>
 </resources>

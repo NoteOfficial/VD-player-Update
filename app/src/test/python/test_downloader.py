@@ -78,6 +78,31 @@ class DownloaderTest(unittest.TestCase):
         }
         self.assertEqual(downloader._best_thumbnail(info), "https://img.example.com/hd.jpg")
 
+    def test_progressive_selectors_never_include_silent_video_only_id(self):
+        sels = downloader._build_progressive_selectors("137", 1080, allow_raw_format_id=False)
+        self.assertNotIn("137", sels)
+        for s in sels:
+            self.assertIn("acodec!=none", s)
+            self.assertIn("vcodec!=none", s)
+
+    def test_video_only_selectors_prefer_muxer_friendly_codecs(self):
+        sels = downloader._build_video_only_selectors("137", 1080)
+        self.assertTrue(sels[0].startswith("bestvideo[height=1080][vcodec^=avc][ext=mp4]"))
+        self.assertIn("bestvideo[height<=1080][vcodec^=avc][ext=mp4]", sels)
+
+    def test_quality_display_names(self):
+        self.assertEqual(downloader._quality_display_name(4320), "8K")
+        self.assertEqual(downloader._quality_display_name(2160), "4K")
+        self.assertEqual(downloader._quality_display_name(1440), "2K")
+        self.assertEqual(downloader._quality_display_name(1080), "1080p")
+        self.assertEqual(downloader._quality_display_name(720), "720p")
+
+    def test_youtube_client_profiles_include_multi_client_fallbacks(self):
+        profiles = downloader._client_profiles_for_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        self.assertGreaterEqual(len(profiles), 5)
+        self.assertIsNone(profiles[0])
+        self.assertEqual(downloader._client_profiles_for_url("https://example.com/video.mp4"), [None])
+
 
 if __name__ == "__main__":
     unittest.main()
