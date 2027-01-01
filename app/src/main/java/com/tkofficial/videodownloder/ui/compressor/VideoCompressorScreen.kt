@@ -15,6 +15,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -103,7 +105,7 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun VideoCompressorScreen(
     engine: VideoCompressorEngine,
@@ -118,10 +120,10 @@ fun VideoCompressorScreen(
 
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var meta by remember { mutableStateOf<VideoMetadataSnapshot?>(null) }
-    var selectedPreset by remember { mutableStateOf(CompressionPreset.BALANCED_HD) }
-    var selectedCodec by remember { mutableStateOf(VideoCodecChoice.H264) }
-    var targetShortSide by remember { mutableIntStateOf(CompressionPreset.BALANCED_HD.defaultShortSide) }
-    var customQuality by remember { mutableFloatStateOf(CompressionPreset.BALANCED_HD.qualityFactor) }
+    var selectedPreset by remember { mutableStateOf(CompressionPreset.ULTRA_SAVE) }
+    var selectedCodec by remember { mutableStateOf(if (hevcSupported) VideoCodecChoice.HEVC else VideoCodecChoice.H264) }
+    var targetShortSide by remember { mutableIntStateOf(CompressionPreset.ULTRA_SAVE.defaultShortSide) }
+    var customQuality by remember { mutableFloatStateOf(CompressionPreset.ULTRA_SAVE.qualityFactor) }
     var selectedTargetMb by remember { mutableFloatStateOf(25f) }
     var muteAudio by remember { mutableStateOf(false) }
 
@@ -437,11 +439,10 @@ fun VideoCompressorScreen(
                 VaCard {
                     VaSectionTitle("Compression Profile")
                     Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         CompressionPreset.entries.forEach { preset ->
                             FilterChip(

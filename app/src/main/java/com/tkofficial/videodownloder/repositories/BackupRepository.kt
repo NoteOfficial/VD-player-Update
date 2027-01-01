@@ -21,9 +21,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+import com.tkofficial.videodownloder.database.VaultMetadataEntity
+import java.io.File
+
 @Serializable
 data class BackupDataPayload(
-    val formatVersion: Int = 1,
+    val formatVersion: Int = 2,
     val exportedAtMillis: Long,
     val userDisplayName: String,
     val languageTag: String,
@@ -34,7 +37,20 @@ data class BackupDataPayload(
     val historyUrls: List<BackupHistoryDto>,
     val favorites: List<BackupFavoriteDto>,
     val playlists: List<BackupPlaylistDto>,
-    val albums: List<String>
+    val albums: List<String>,
+    val vaultManifest: List<BackupVaultMetaDto> = emptyList()
+)
+
+@Serializable
+data class BackupVaultMetaDto(
+    val originalName: String,
+    val encryptedFileName: String,
+    val mediaType: String,
+    val mimeType: String,
+    val originalSizeBytes: Long,
+    val encryptedSizeBytes: Long,
+    val sha256Checksum: String,
+    val ivHex: String
 )
 
 @Serializable
@@ -96,8 +112,21 @@ class BackupRepository(
                 BackupPlaylistDto(it.name, it.mediaCategory)
             }
             val albums = galleryDao.observeAlbums().first().map { it.name }
+            val vaultManifest = systemDao.getVaultItemsOnce().map {
+                BackupVaultMetaDto(
+                    originalName = it.originalName,
+                    encryptedFileName = it.encryptedFileName,
+                    mediaType = it.mediaType,
+                    mimeType = it.mimeType,
+                    originalSizeBytes = it.originalSizeBytes,
+                    encryptedSizeBytes = it.encryptedSizeBytes,
+                    sha256Checksum = it.sha256Checksum,
+                    ivHex = it.ivHex
+                )
+            }
 
             val payload = BackupDataPayload(
+                formatVersion = 2,
                 exportedAtMillis = System.currentTimeMillis(),
                 userDisplayName = settings.userDisplayName,
                 languageTag = settings.language.tag,
@@ -108,7 +137,8 @@ class BackupRepository(
                 historyUrls = history,
                 favorites = favorites,
                 playlists = playlists,
-                albums = albums
+                albums = albums,
+                vaultManifest = vaultManifest
             )
 
             val payloadJson = json.encodeToString(payload)
@@ -123,7 +153,7 @@ class BackupRepository(
             val record = BackupRecordEntity(
                 fileName = fileName,
                 filePath = destUri.toString(),
-                itemCount = history.size + favorites.size + playlists.size + albums.size,
+                itemCount = history.size + favorites.size + playlists.size + albums.size + vaultManifest.size,
                 sha256Integrity = checksum
             )
             systemDao.insertBackupRecord(record)
@@ -232,6 +262,33 @@ class BackupRepository(
                             platform = h.platform,
                             status = h.status,
                             timestamp = h.timestamp
+                        )
+                    )
+                    restoredCount++
+                }
+            }
+            val existingVaultNames = systemDao.getVaultItemsOnce()
+                .map { it.encryptedFileName }
+                .toMutableSet()
+            val vaultDir = FormatUtils.getVaultDir(context)
+            payload.vaultManifest.forEach { vm ->
+                val blob = File(vaultDir, vm.encryptedFileName)
+                if (vm.encryptedFileName.endsWith(".vlt") &&
+                    !vm.encryptedFileName.contains("..") &&
+                    blob.exists() &&
+                    blob.length() > 16L &&
+                    existingVaultNames.add(vm.encryptedFileName)
+                ) {
+                    systemDao.insertVaultItem(
+                        VaultMetadataEntity(
+                            originalName = vm.originalName,
+                            encryptedFileName = vm.encryptedFileName,
+                            mediaType = vm.mediaType,
+                            mimeType = vm.mimeType,
+                            originalSizeBytes = vm.originalSizeBytes,
+                            encryptedSizeBytes = blob.length(),
+                            sha256Checksum = vm.sha256Checksum,
+                            ivHex = vm.ivHex
                         )
                     )
                     restoredCount++

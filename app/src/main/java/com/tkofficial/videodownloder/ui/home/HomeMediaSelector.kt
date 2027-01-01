@@ -109,13 +109,31 @@ internal fun AnalyzedMediaPreview(
     val context = LocalContext.current
 
     val videoOptions = remember(media.sourceUrl, media.options) {
-        media.options.filter { classifyOptionTab(it) == SelectorMediaTab.VIDEO }
+        media.options
+            .filter { classifyOptionTab(it) == SelectorMediaTab.VIDEO }
+            .groupBy { opt ->
+                val ext = opt.mimeType.substringAfter('/', "mp4").lowercase()
+                "${opt.quality.trim().uppercase()}|$ext"
+            }
+            .values
+            .map { group ->
+                group.maxByOrNull { opt ->
+                    val sizeBonus = if (opt.estimatedBytes > 0L) 1L else 0L
+                    val mp4Bonus = if (opt.mimeType.contains("mp4", true)) 2L else 0L
+                    (sizeBonus * 10L + mp4Bonus)
+                } ?: group.first()
+            }
     }
     val pictureOptions = remember(media.sourceUrl, media.options) {
         media.options.filter { classifyOptionTab(it) == SelectorMediaTab.PICTURE }
     }
     val audioOptions = remember(media.sourceUrl, media.options) {
-        media.options.filter { classifyOptionTab(it) == SelectorMediaTab.AUDIO }
+        media.options
+            .filter { classifyOptionTab(it) == SelectorMediaTab.AUDIO }
+            .distinctBy { opt ->
+                val ext = opt.mimeType.substringAfter('/', "m4a").lowercase()
+                "${opt.quality.trim().uppercase()}|$ext"
+            }
     }
 
     val availableTabs = remember(videoOptions, pictureOptions, audioOptions) {

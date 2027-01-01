@@ -293,6 +293,7 @@
     <string name="menu_storage">स्टोरेज विश्लेषक</string>
     <string name="menu_backup">बैकअप और पुनर्स्थापना</string>
     <string name="menu_legal">कानूनी और लाइसेंस जानकारी</string>
+    <string name="menu_licenses">लाइसेंस</string>
     <string name="sub_themes">8 प्रीसेट, कस्टम रंग, ग्लो, रेडियस और टाइपोग्राफी</string>
     <string name="sub_settings">सभी 16 कॉन्फ़िगरेशन मॉड्यूल और ऐप अनुमतियां</string>
     <string name="sub_vault">एंड्रॉइड कीस्टोर AES-256-GCM एन्क्रिप्टेड मीडिया</string>
@@ -439,10 +440,10 @@
     <string name="preset_light">लाइट</string>
     <string name="preset_amoled">AMOLED</string>
     <string name="preset_neon">नियॉन ग्लो</string>
-    <string name="preset_aurora">ऑरोरा</string>
-    <string name="preset_cyberpunk">साइबरपंक</string>
-    <string name="preset_ocean">ओशन ब्लू</string>
-    <string name="preset_sunset">सनसेट</string>
+    <string name="preset_emerald_luxe">एमरल्ड लक्स</string>
+    <string name="preset_royal_sapphire">रॉयल सफायर</string>
+    <string name="preset_crimson_velvet">क्रिमसन वेलवेट</string>
+    <string name="preset_warm_ivory">वॉर्म आइवरी</string>
     <string name="nav_style_pill">मॉडर्न पिल</string>
     <string name="nav_style_minimal">मिनिमल फ़्लैट</string>
     <string name="nav_style_floating">फ़्लोटिंग डॉक</string>
@@ -711,12 +712,12 @@
     <string name="backup_working">बैकअप सुरक्षित रूप से प्रोसेस हो रहा है…</string>
     <string name="backup_restored_summary">बैकअप सत्यापित — %1$d नए/अपडेट किए गए आइटम पुनर्स्थापित।</string>
 
-    <string name="engine_mode_title">डाउनलोडर इंजन मोड</string>
-    <string name="engine_mode_subtitle">चुनें कि VD Player लिंक API पर चले या इनबिल्ट Python/yt-dlp कोड इंजन पर।</string>
-    <string name="engine_mode_api_btn">लिंक API</string>
-    <string name="engine_mode_local_btn">इनबिल्ट इंजन</string>
-    <string name="engine_mode_api_active">सक्रिय: लिंक API मोड</string>
-    <string name="engine_mode_local_active">सक्रिय: इनबिल्ट कोड इंजन (yt-dlp + certifi + MediaMuxer)</string>
+    <string name="engine_mode_title">API मोड</string>
+    <string name="engine_mode_subtitle">चुनें कि VD Player VIP API पर चले या LINK API पर।</string>
+    <string name="engine_mode_api_btn">LINK API</string>
+    <string name="engine_mode_local_btn">VIP API</string>
+    <string name="engine_mode_api_active">सक्रिय: LINK API</string>
+    <string name="engine_mode_local_active">सक्रिय: VIP API</string>
     <string name="engine_compliance_note">केवल वही मीडिया डाउनलोड करें जिसका आपके पास अधिकार या अनुमति है।</string>
     <string name="engine_clean_cache_btn">इंजन कैश साफ करें</string>
     <string name="engine_cache_cleaned">इंजन की %1$s अस्थायी फ़ाइलें साफ की गईं।</string>
@@ -734,8 +735,8 @@
     <string name="cookie_vault_diag_btn">सुरक्षित डायग्नोस्टिक्स निर्यात</string>
     <string name="cookie_vault_diag_ok">सुरक्षित डायग्नोस्टिक्स निर्यात हो गए।</string>
     <string name="cookie_vault_diag_fail">डायग्नोस्टिक्स निर्यात विफल रहा।</string>
-    <string name="engine_switched_api">लिंक API मोड सक्रिय किया गया।</string>
-    <string name="engine_switched_local">इनबिल्ट कोड इंजन मोड सक्रिय किया गया।</string>
+    <string name="engine_switched_api">LINK API मोड सक्रिय किया गया।</string>
+    <string name="engine_switched_local">VIP API मोड सक्रिय किया गया।</string>
     <string name="cookie_vault_pick_platform">साइन-इन प्लेटफ़ॉर्म चुनें</string>
     <string name="cookie_vault_close">बंद करें</string>
     <string name="media_tab_video">वीडियो</string>

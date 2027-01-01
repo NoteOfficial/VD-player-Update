@@ -35,13 +35,7 @@ fun LegalLicensesScreen(onBack: () -> Unit) {
     val sections = listOf(
         LegalSection(
             stringResource(R.string.legal_1_title),
-            stringResource(
-                R.string.legal_1_body,
-                DeveloperIdentity.DEVELOPER_NAME,
-                DeveloperIdentity.DEVELOPER_PROFILE_TAG,
-                DeveloperIdentity.APP_NAME,
-                DeveloperIdentity.PACKAGE_NAME
-            )
+            "Copyright © 2026 ${DeveloperIdentity.DEVELOPER_NAME} (${DeveloperIdentity.DEVELOPER_PROFILE_TAG}). All rights reserved."
         ),
         LegalSection(
             stringResource(R.string.legal_2_title),
@@ -56,34 +50,14 @@ fun LegalLicensesScreen(onBack: () -> Unit) {
             stringResource(R.string.legal_4_body)
         ),
         LegalSection(
-            "Security & Download Protection",
+            stringResource(R.string.menu_licenses),
             """
-            • Hardware-backed Vault: AES-256-GCM authenticated encryption via Android Keystore.
-            • PIN Protection: PBKDF2-HMAC-SHA256 (100,000 iterations) with unique random salt.
-            • Download Shield: Strict URL scheme validation, private/loopback IP blocking, embedded-credential blocking, filename traversal sanitization, risky-extension warnings, and SHA-256 integrity checksums.
-            • Browser Shield: Local ad, tracker, telemetry, and rogue popup blocking with zero external tracking servers.
-            • Privacy First: Media, history, vault files, and settings stay strictly on your device. No analytics SDKs or ad trackers are bundled.
-            """.trimIndent()
-        ),
-        LegalSection(
-            stringResource(R.string.legal_5_title),
-            """
-            • Kotlin & Kotlinx Coroutines / Serialization — Apache License 2.0 (JetBrains)
-            • AndroidX Jetpack (Core, AppCompat, Activity, Compose, Navigation, Room, DataStore, WorkManager, Biometric, CameraX, DocumentFile, ExifInterface) — Apache License 2.0 (Google LLC)
-            • OkHttp & Retrofit & Moshi — Apache License 2.0 (Square, Inc.)
-            • Coil (coil-compose, coil-gif, coil-video) — Apache License 2.0 (Coil Contributors)
-            • Outfit, Inter & JetBrains Mono Fonts — SIL Open Font License 1.1
-            """.trimIndent()
-        ),
-        LegalSection(
-            stringResource(R.string.legal_6_title),
-            """
-            • AndroidX Media3 (ExoPlayer, MediaSession, Transformer, Effect, UI) — Apache License 2.0 (Google LLC)
-            • Chaquopy Python Runtime — MIT License (Chaquo Ltd.)
-            • yt-dlp Extractor Engine — The Unlicense (Public Domain)
-            • FFmpeg Media Processing — LGPL v2.1+ (FFmpeg Developers)
-            • Android Platform MediaCodec & MediaMetadataRetriever — Apache License 2.0 (AOSP)
-            • Google ML Kit Barcode Scanning — Google APIs Terms of Service
+            • Apache License 2.0
+            • MIT License
+            • LGPL v2.1+
+            • BSD-3-Clause
+            • SIL Open Font License 1.1
+            • The Unlicense
             """.trimIndent()
         ),
         LegalSection(
@@ -105,13 +79,7 @@ fun LegalLicensesScreen(onBack: () -> Unit) {
         ),
         LegalSection(
             stringResource(R.string.legal_10_title),
-            stringResource(
-                R.string.legal_10_body,
-                DeveloperIdentity.APP_NAME,
-                DeveloperIdentity.VERSION_NAME,
-                DeveloperIdentity.VERSION_CODE,
-                DeveloperIdentity.PACKAGE_NAME
-            )
+            "${DeveloperIdentity.APP_NAME} v${DeveloperIdentity.VERSION_NAME} (Build ${DeveloperIdentity.VERSION_CODE})"
         )
     )
 

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +39,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
@@ -80,6 +82,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -715,47 +718,26 @@ private fun VideoLibraryPane(
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            VaOutlinedButton(
-                onClick = onPickVideos,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier.weight(1f)
+            Row(
+                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.player_import_videos), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            VaOutlinedButton(
-                onClick = onPickVideoFolder,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.player_add_folder), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                listOf(
+                    VideoSubTab.ALL to stringResource(R.string.player_all_videos),
+                    VideoSubTab.FOLDERS to stringResource(R.string.player_folders),
+                    VideoSubTab.CONTINUE to stringResource(R.string.player_continue),
+                    VideoSubTab.RECENT to stringResource(R.string.player_recent),
+                    VideoSubTab.FAVORITES to stringResource(R.string.player_favorites),
+                    VideoSubTab.DOWNLOADED to stringResource(R.string.player_downloaded),
+                    VideoSubTab.PLAYLISTS to stringResource(R.string.player_playlists)
+                ).forEach { (tab, label) ->
+                    FilterChip(selected = selectedTab == tab, onClick = { onSelectTab(tab) }, label = { Text(label) })
+                }
             }
             VaIconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.browser_refresh), tint = tokens.iconTint)
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(
-                VideoSubTab.ALL to stringResource(R.string.player_all_videos),
-                VideoSubTab.FOLDERS to stringResource(R.string.player_folders),
-                VideoSubTab.CONTINUE to stringResource(R.string.player_continue),
-                VideoSubTab.RECENT to stringResource(R.string.player_recent),
-                VideoSubTab.FAVORITES to stringResource(R.string.player_favorites),
-                VideoSubTab.DOWNLOADED to stringResource(R.string.player_downloaded),
-                VideoSubTab.PLAYLISTS to stringResource(R.string.player_playlists)
-            ).forEach { (tab, label) ->
-                FilterChip(selected = selectedTab == tab, onClick = { onSelectTab(tab) }, label = { Text(label) })
             }
         }
 
@@ -1294,7 +1276,7 @@ private fun PlayerMiniBarHost(
             onClick = onExpand,
             highlighted = true,
             lightweight = true,
-            contentPadding = PaddingValues(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 10.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -1308,34 +1290,36 @@ private fun PlayerMiniBarHost(
                         mediaUri = playbackUi.currentUri,
                         albumArtUri = playbackUi.currentAlbumArtUri,
                         title = playbackUi.currentTitle,
-                        thumbSizePx = 220,
+                        thumbSizePx = 280,
                         modifier = Modifier
-                            .size(width = if (playbackUi.isVideo) 64.dp else 44.dp, height = 44.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(width = if (playbackUi.isVideo) 78.dp else 56.dp, height = 56.dp)
+                            .clip(RoundedCornerShape(12.dp))
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(playbackUi.currentTitle, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(playbackUi.currentTitle, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             playbackUi.currentArtist.ifBlank { stringResource(R.string.app_name) },
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     VaIconButton(onClick = viewModel::skipPrevious, animatePress = false) {
-                        Icon(Icons.Rounded.SkipPrevious, contentDescription = stringResource(R.string.player_prev))
+                        Icon(Icons.Rounded.SkipPrevious, contentDescription = stringResource(R.string.player_prev), modifier = Modifier.size(26.dp))
                     }
                     VaIconButton(onClick = viewModel::togglePlayPause, animatePress = false) {
                         Icon(
                             if (playbackUi.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = stringResource(R.string.player_play_pause),
-                            tint = tokens.primaryAccent
+                            tint = tokens.primaryAccent,
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                     VaIconButton(onClick = viewModel::skipNext, animatePress = false) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.player_next))
+                        Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.player_next), modifier = Modifier.size(26.dp))
                     }
                     VaIconButton(
                         onClick = viewModel::stopAndDismissPlayback,
@@ -1350,10 +1334,10 @@ private fun PlayerMiniBarHost(
                     }
                 }
                 if (playbackUi.durationMs > 0L) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(
                         progress = { (playbackUi.positionMs.toFloat() / playbackUi.durationMs.toFloat()).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
                         color = tokens.primaryAccent
                     )
                 }
@@ -1364,28 +1348,32 @@ private fun PlayerMiniBarHost(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PlayerFullMusicSheetHost(
+internal fun PlayerFullMusicSheetHost(
     viewModel: PlayerViewModel,
     musicVisualizerEnabled: Boolean,
     onDismiss: () -> Unit,
-    onOpenEq: () -> Unit,
-    onOpenSleep: () -> Unit,
-    onOpenQueue: () -> Unit,
-    onPickLyrics: () -> Unit
+    onOpenEq: () -> Unit = {},
+    onOpenSleep: () -> Unit = {},
+    onOpenQueue: () -> Unit = {},
+    onPickLyrics: () -> Unit = {}
 ) {
     val tokens = LocalVaTokens.current
     val playbackUi by viewModel.playbackUi.collectAsStateWithLifecycle()
     val activePlayer by viewModel.activePlayer.collectAsStateWithLifecycle()
     val musicQueue by viewModel.musicQueue.collectAsStateWithLifecycle()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = tokens.cardSurface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             val previewModifier = if (playbackUi.isVideo) {

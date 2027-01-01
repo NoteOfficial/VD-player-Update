@@ -1,17 +1,21 @@
 # VD Player ProGuard / R8 Rules
 
-# Strip Android Log.v, Log.d, Log.i, Log.w calls in release builds
+# Strip Android Log calls in release builds
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int d(...);
     public static int i(...);
     public static int w(...);
+    public static int e(...);
 }
 
-# Stronger release shrinking & optimization passes
+# Stronger release shrinking, obfuscation & optimization passes
+-repackageclasses 'o'
+-flattenpackagehierarchy 'o'
+-dontusemixedcaseclassnames
 -allowaccessmodification
--optimizationpasses 3
+-optimizationpasses 4
 
 # Keep Kotlin Serialization classes
 -keepattributes *Annotation*, InnerClasses

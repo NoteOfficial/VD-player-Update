@@ -153,9 +153,27 @@ class VaultRepository(
         valid to total
     }
 
+    suspend fun recoverOrphanVaultBlobs(): Int = withContext(Dispatchers.IO) {
+        val vaultDir = FormatUtils.getVaultDir(context)
+        if (!vaultDir.exists()) return@withContext 0
+        val known = systemDao.getVaultItemsOnce().map { it.encryptedFileName }.toSet()
+        val orphans = vaultDir.listFiles { f ->
+            f.isFile && f.name.endsWith(".vlt") && f.name !in known && f.length() > 16L
+        }.orEmpty()
+        if (orphans.isNotEmpty()) {
+            systemDao.insertNotification(
+                AppNotificationEntity(
+                    category = "SECURITY",
+                    title = "Private Vault Recovery",
+                    message = "${orphans.size} encrypted vault file(s) found on disk without index metadata. Restore a backup to recover original names."
+                )
+            )
+        }
+        orphans.size
+    }
+
     suspend fun deleteVaultItem(item: VaultMetadataEntity) = withContext(Dispatchers.IO) {
         File(FormatUtils.getVaultDir(context), item.encryptedFileName).delete()
         systemDao.deleteVaultItem(item.id)
     }
 }
-

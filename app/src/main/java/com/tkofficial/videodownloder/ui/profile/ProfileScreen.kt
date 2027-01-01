@@ -104,17 +104,11 @@ fun ProfileScreen(
     val playlists by viewModel.playlistsCount.collectAsStateWithLifecycle(emptyList())
     val vaultItems by viewModel.vaultItems.collectAsStateWithLifecycle()
     val pinState by viewModel.pinState.collectAsStateWithLifecycle()
-    val integrityReport by viewModel.integrityReport.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) {
-        viewModel.runIntegrityAudit()
-    }
 
     val securityChecks = listOf(
         pinState.first != null,
-        integrityReport?.keystoreAvailable == true,
-        integrityReport?.developerIdentityValid == true,
-        integrityReport?.packageValid == true,
+        settings.appLockEnabled && pinState.first != null,
+        settings.biometricEnabled,
         settings.verifySha256AfterDownload,
         settings.browserAdBlockEnabled,
         settings.hideThumbnailsInRecents
@@ -122,8 +116,8 @@ fun ProfileScreen(
     val passedSecurityChecks = securityChecks.count { it }
     val totalSecurityChecks = securityChecks.size
     val securityScoreColor = when {
-        passedSecurityChecks >= 6 -> tokens.success
-        passedSecurityChecks >= 4 -> tokens.warning
+        passedSecurityChecks >= 5 -> tokens.success
+        passedSecurityChecks >= 3 -> tokens.warning
         else -> tokens.danger
     }
 
@@ -174,7 +168,7 @@ fun ProfileScreen(
 
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "${DeveloperIdentity.APP_NAME} v${DeveloperIdentity.VERSION_NAME} • ${DeveloperIdentity.PACKAGE_NAME}",
+                    text = "${DeveloperIdentity.APP_NAME} v${DeveloperIdentity.VERSION_NAME}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -304,7 +298,7 @@ fun ProfileScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Security & Integrity",
+                            text = "Security & Privacy",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -329,39 +323,38 @@ fun ProfileScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    val keystoreOk = integrityReport?.keystoreAvailable == true
-                    val shaOk = settings.verifySha256AfterDownload
+                    val pinOk = pinState.first != null
+                    val appLockOk = settings.appLockEnabled && pinOk
+                    val bioOk = settings.biometricEnabled
+                    val safeDlOk = settings.verifySha256AfterDownload
                     val adBlockOk = settings.browserAdBlockEnabled
-                    val appLockOk = settings.appLockEnabled && pinState.first != null
+                    val recentsOk = settings.hideThumbnailsInRecents
                     VaStatusChip(
-                        label = if (keystoreOk) "AES-256 Keystore" else "Keystore Check",
-                        color = if (keystoreOk) tokens.success else tokens.warning
+                        label = if (appLockOk) "App Lock: ON" else "App Lock: OFF",
+                        color = if (appLockOk) tokens.success else tokens.warning
                     )
                     VaStatusChip(
-                        label = if (shaOk) "SHA-256 Check: ON" else "SHA-256 Check: OFF",
-                        color = if (shaOk) tokens.success else tokens.warning
+                        label = if (bioOk) "Fingerprint: ON" else "Fingerprint: OFF",
+                        color = if (bioOk) tokens.success else tokens.warning
+                    )
+                    VaStatusChip(
+                        label = if (pinOk) "Private Vault: Ready" else "Private Vault: Setup",
+                        color = if (pinOk) tokens.success else tokens.warning
+                    )
+                    VaStatusChip(
+                        label = if (safeDlOk) "Safe Downloads: ON" else "Safe Downloads: OFF",
+                        color = if (safeDlOk) tokens.success else tokens.warning
                     )
                     VaStatusChip(
                         label = if (adBlockOk) "Ad Shield: ON" else "Ad Shield: OFF",
                         color = if (adBlockOk) tokens.success else tokens.warning
                     )
                     VaStatusChip(
-                        label = if (appLockOk) "App Lock: ON" else "App Lock: OFF",
-                        color = if (appLockOk) tokens.success else tokens.warning
+                        label = if (recentsOk) "Recents Privacy: ON" else "Recents Privacy: OFF",
+                        color = if (recentsOk) tokens.success else tokens.warning
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                val certText = integrityReport?.signingCertSha256?.let { fp ->
-                    if (fp.length > 24) "${fp.take(12)}…${fp.takeLast(8)}" else fp
-                } ?: "Checking…"
-                Text(
-                    text = "Signing Cert SHA-256: $certText",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     VaOutlinedButton(
                         onClick = onOpenSecurity,

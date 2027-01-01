@@ -81,7 +81,7 @@ class HybridExtractionEngine(
                     val now = System.currentTimeMillis()
                     val lastFail = pythonInitFailedAtMs
                     if (lastFail > 0L && now - lastFail < PYTHON_RETRY_COOLDOWN_MS) {
-                        throw IllegalStateException(pythonInitError ?: "Built-in Python runtime unavailable")
+                        throw IllegalStateException(pythonInitError ?: "VIP API is temporarily unavailable")
                     }
                     try {
                         Python.start(AndroidPlatform(appContext))
@@ -115,7 +115,7 @@ class HybridExtractionEngine(
                 module.callAttr("fetch_info", trimmed, cookieFile?.absolutePath)?.toString().orEmpty()
             }
             if (jsonStr.isBlank()) {
-                pythonFailure = IllegalStateException("ENGINE_OUTDATED: Empty response from built-in engine.")
+                pythonFailure = IllegalStateException("ENGINE_OUTDATED: Empty response from VIP API.")
                 null
             } else {
                 val parsed = parseFetchInfoJson(trimmed, jsonStr)
@@ -157,7 +157,11 @@ class HybridExtractionEngine(
         val obj = JSONObject(rawJson)
         if (!obj.optBoolean("ok", false)) {
             val code = obj.optString("errorCode", "FORMAT_UNAVAILABLE")
-            val err = LogSanitizer.sanitize(obj.optString("error", "Unable to extract media"))
+            val err = if (code == "DRM_PROTECTED") {
+                "This video is protected and cannot be downloaded."
+            } else {
+                LogSanitizer.sanitize(obj.optString("error", "Unable to extract media"))
+            }
             error("$code: $err")
         }
 
@@ -409,15 +413,21 @@ class HybridExtractionEngine(
                     LocalDownloadOutcome(
                         ok = false,
                         errorCode = "FORMAT_UNAVAILABLE",
-                        errorMessage = "Empty response from built-in engine."
+                        errorMessage = "Empty response from VIP API."
                     ) to false
                 } else {
                     val obj = JSONObject(resultJson)
                     if (!obj.optBoolean("ok", false)) {
+                        val code = obj.optString("errorCode", "FORMAT_UNAVAILABLE")
+                        val cleanMsg = if (code == "DRM_PROTECTED") {
+                            "This video is protected and cannot be downloaded."
+                        } else {
+                            LogSanitizer.sanitize(obj.optString("error", "Download failed"))
+                        }
                         LocalDownloadOutcome(
                             ok = false,
-                            errorCode = obj.optString("errorCode", "FORMAT_UNAVAILABLE"),
-                            errorMessage = LogSanitizer.sanitize(obj.optString("error", "Download failed"))
+                            errorCode = code,
+                            errorMessage = cleanMsg
                         ) to false
                     } else {
                         finalTargetFile.parentFile?.mkdirs()
@@ -450,7 +460,11 @@ class HybridExtractionEngine(
                             val outFile = File(obj.optString("filePath"))
                             if (finalTargetFile.exists()) finalTargetFile.delete()
                             if (!outFile.renameTo(finalTargetFile)) {
-                                outFile.copyTo(finalTargetFile, overwrite = true)
+                                outFile.inputStream().use { input ->
+                                    finalTargetFile.outputStream().buffered(256 * 1024).use { output ->
+                                        input.copyTo(output, bufferSize = 256 * 1024)
+                                    }
+                                }
                                 outFile.delete()
                             }
                             LocalDownloadOutcome(
@@ -465,7 +479,7 @@ class HybridExtractionEngine(
                 LocalDownloadOutcome(
                     ok = false,
                     errorCode = "FORMAT_UNAVAILABLE",
-                    errorMessage = LogSanitizer.sanitize(t.localizedMessage ?: "Local engine error")
+                    errorMessage = LogSanitizer.sanitize(t.localizedMessage ?: "VIP API error")
                 ) to false
             }
         }
@@ -557,9 +571,9 @@ class HybridExtractionEngine(
                             var written = 0L
                             val startedAt = System.currentTimeMillis()
                             var lastEmit = 0L
-                            val buf = ByteArray(64 * 1024)
+                            val buf = ByteArray(256 * 1024)
                             resp.body?.byteStream()?.use { input ->
-                                destFile.outputStream().use { output ->
+                                destFile.outputStream().buffered(256 * 1024).use { output ->
                                     while (true) {
                                         if (cancelFlagFile?.exists() == true) {
                                             runCatching { destFile.delete() }

@@ -652,7 +652,7 @@ fun BrowserScreen(
                                             lastProgress = newProgress
                                             viewModel.updateActiveTab(progress = newProgress, isLoading = newProgress < 100)
                                         }
-                                        if (newProgress >= 35 && viewModel.adBlockEnabledSnapshot) {
+                                        if (newProgress >= 10 && viewModel.adBlockEnabledSnapshot) {
                                             view?.evaluateJavascript(BrowserAdBlocker.COSMETIC_AND_POPUP_SHIELD_JS, null)
                                         }
                                     }
@@ -706,7 +706,12 @@ fun BrowserScreen(
 
                                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                         val reqUri = request?.url ?: return false
+                                        val fullUrl = reqUri.toString()
                                         val scheme = reqUri.scheme?.lowercase().orEmpty()
+                                        if (viewModel.adBlockEnabledSnapshot && BrowserAdBlocker.shouldBlockNavigation(fullUrl)) {
+                                            viewModel.recordBlockedPopup()
+                                            return true
+                                        }
                                         return when {
                                             scheme == "https" -> false
                                             scheme == "http" -> !latestAllowHttp
@@ -807,7 +812,7 @@ fun BrowserScreen(
                                 webViewRef = this
                             }
                         }.getOrElse { ex ->
-                            webViewInitError = "Built-in browser WebView is unavailable on this device (${ex.javaClass.simpleName})."
+                            webViewInitError = "Browser WebView is unavailable on this device."
                             android.view.View(ctx)
                         }
                     },

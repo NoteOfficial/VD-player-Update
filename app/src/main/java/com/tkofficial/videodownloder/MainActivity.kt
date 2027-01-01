@@ -6,9 +6,11 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -757,6 +759,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun launchAppBiometricPrompt(language: AppLanguage, onSuccess: () -> Unit) {
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        val status = BiometricManager.from(this).canAuthenticate(authenticators)
+        if (status != BiometricManager.BIOMETRIC_SUCCESS) {
+            Toast.makeText(
+                this,
+                LocaleHelper.getLocalizedString(this, language, R.string.sec_biometric_unavailable),
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
         val executor = ContextCompat.getMainExecutor(this)
         val prompt = BiometricPrompt(
             this,
@@ -765,11 +778,20 @@ class MainActivity : AppCompatActivity() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     onSuccess()
                 }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                        errorCode != BiometricPrompt.ERROR_USER_CANCELED
+                    ) {
+                        Toast.makeText(this@MainActivity, errString, Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle(LocaleHelper.getLocalizedString(this, language, R.string.app_name))
             .setSubtitle(LocaleHelper.getLocalizedString(this, language, R.string.vault_unlock_biometric))
+            .setAllowedAuthenticators(authenticators)
             .setNegativeButtonText(LocaleHelper.getLocalizedString(this, language, R.string.btn_cancel))
             .build()
         prompt.authenticate(info)
@@ -891,6 +913,8 @@ private fun GlobalMiniMusicBarHost(
     onOpenPlayer: () -> Unit
 ) {
     val tokens = LocalVaTokens.current
+    val settings by playerViewModel.settings.collectAsStateWithLifecycle()
+    var showExpandedSheet by remember { mutableStateOf(false) }
     val meta by remember(playerViewModel) {
         playerViewModel.playbackUi
             .map {
@@ -915,11 +939,35 @@ private fun GlobalMiniMusicBarHost(
         GlobalMiniMusicBar(
             meta = meta,
             activePlayer = activePlayer,
-            onOpenPlayer = onOpenPlayer,
+            onOpenPlayer = { showExpandedSheet = true },
             onTogglePlayPause = playerViewModel::togglePlayPause,
             onSkipNext = playerViewModel::skipNext,
             onClose = playerViewModel::stopAndDismissPlayback,
             progressContent = { GlobalMiniMusicProgress(playerViewModel) }
+        )
+    }
+
+    if (showExpandedSheet && meta.title.isNotBlank()) {
+        com.tkofficial.videodownloder.ui.player.PlayerFullMusicSheetHost(
+            viewModel = playerViewModel,
+            musicVisualizerEnabled = settings.musicVisualizerEnabled,
+            onDismiss = { showExpandedSheet = false },
+            onOpenEq = {
+                showExpandedSheet = false
+                onOpenPlayer()
+            },
+            onOpenSleep = {
+                showExpandedSheet = false
+                onOpenPlayer()
+            },
+            onOpenQueue = {
+                showExpandedSheet = false
+                onOpenPlayer()
+            },
+            onPickLyrics = {
+                showExpandedSheet = false
+                onOpenPlayer()
+            }
         )
     }
 }
@@ -934,9 +982,10 @@ private fun GlobalMiniMusicProgress(playerViewModel: PlayerViewModel) {
     }.collectAsStateWithLifecycle(initialValue = -1f)
 
     if (fraction >= 0f) {
+        Spacer(Modifier.height(8.dp))
         LinearProgressIndicator(
             progress = { fraction },
-            modifier = Modifier.fillMaxWidth().height(2.dp),
+            modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
             color = tokens.primaryAccent
         )
     }
@@ -957,10 +1006,10 @@ private fun GlobalMiniMusicBar(
         onClick = onOpenPlayer,
         highlighted = true,
         lightweight = true,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag("global_mini_player_bar")
     ) {
         Column {
@@ -971,17 +1020,18 @@ private fun GlobalMiniMusicBar(
                     mediaUri = meta.uri,
                     albumArtUri = meta.albumArtUri,
                     title = meta.title,
-                    thumbSizePx = 220,
+                    thumbSizePx = 280,
                     modifier = Modifier
-                        .size(width = if (meta.isVideo) 58.dp else 40.dp, height = 40.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .size(width = if (meta.isVideo) 78.dp else 56.dp, height = 56.dp)
+                        .clip(RoundedCornerShape(12.dp))
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(meta.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(meta.title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         meta.artist.ifBlank { stringResource(R.string.app_name) },
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -991,11 +1041,12 @@ private fun GlobalMiniMusicBar(
                     Icon(
                         if (meta.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = stringResource(R.string.player_play_pause),
-                        tint = tokens.primaryAccent
+                        tint = tokens.primaryAccent,
+                        modifier = Modifier.size(28.dp)
                     )
                 }
                 VaIconButton(onClick = onSkipNext, animatePress = false) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.player_next))
+                    Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.player_next), modifier = Modifier.size(26.dp))
                 }
                 VaIconButton(
                     onClick = onClose,

@@ -176,53 +176,53 @@ private fun paletteForPreset(preset: ThemePreset): PresetPalette = when (preset)
         onCard = Color(0xFFE0F2FE),
         icon = Color(0xFF00E5FF)
     )
-    ThemePreset.AURORA -> PresetPalette(
+    ThemePreset.EMERALD_LUXE -> PresetPalette(
         isDark = true,
         primary = Color(0xFF10B981),
-        secondary = Color(0xFF38BDF8),
-        tertiary = Color(0xFF2DD4BF),
-        background = Color(0xFF061418),
-        card = Color(0xFF0D2229),
-        elevated = Color(0xFF15333C),
-        onBg = Color(0xFFECFDF5),
-        onCard = Color(0xFFD1FAE5),
-        icon = Color(0xFF2DD4BF)
+        secondary = Color(0xFFD4AF37),
+        tertiary = Color(0xFF6EE7B7),
+        background = Color(0xFF061611),
+        card = Color(0xFF0C241C),
+        elevated = Color(0xFF133329),
+        onBg = Color(0xFFF0FDF4),
+        onCard = Color(0xFFDCFCE7),
+        icon = Color(0xFFD4AF37)
     )
-    ThemePreset.CYBERPUNK -> PresetPalette(
+    ThemePreset.ROYAL_SAPPHIRE -> PresetPalette(
         isDark = true,
-        primary = Color(0xFFF43F5E),
-        secondary = Color(0xFFFACC15),
-        tertiary = Color(0xFF22D3EE),
-        background = Color(0xFF0D0718),
-        card = Color(0xFF1A102E),
-        elevated = Color(0xFF271845),
-        onBg = Color(0xFFFFFBEB),
-        onCard = Color(0xFFFCE7F3),
-        icon = Color(0xFFFACC15)
+        primary = Color(0xFF3B82F6),
+        secondary = Color(0xFF1D4ED8),
+        tertiary = Color(0xFF93C5FD),
+        background = Color(0xFF071127),
+        card = Color(0xFF0F1E3F),
+        elevated = Color(0xFF172C57),
+        onBg = Color(0xFFF1F5F9),
+        onCard = Color(0xFFE2E8F0),
+        icon = Color(0xFF93C5FD)
     )
-    ThemePreset.OCEAN_BLUE -> PresetPalette(
+    ThemePreset.CRIMSON_VELVET -> PresetPalette(
         isDark = true,
-        primary = Color(0xFF0EA5E9),
-        secondary = Color(0xFF3B82F6),
-        tertiary = Color(0xFF14B8A6),
-        background = Color(0xFF041220),
-        card = Color(0xFF0B2036),
-        elevated = Color(0xFF122F4D),
-        onBg = Color(0xFFF0F9FF),
-        onCard = Color(0xFFE0F2FE),
-        icon = Color(0xFF38BDF8)
+        primary = Color(0xFFE11D48),
+        secondary = Color(0xFF9F1239),
+        tertiary = Color(0xFFFB7185),
+        background = Color(0xFF14080D),
+        card = Color(0xFF231018),
+        elevated = Color(0xFF321723),
+        onBg = Color(0xFFFFF1F2),
+        onCard = Color(0xFFFFE4E6),
+        icon = Color(0xFFFB7185)
     )
-    ThemePreset.SUNSET -> PresetPalette(
-        isDark = true,
-        primary = Color(0xFFFF7849),
-        secondary = Color(0xFFEC4899),
-        tertiary = Color(0xFFFBBF24),
-        background = Color(0xFF180C14),
-        card = Color(0xFF261420),
-        elevated = Color(0xFF351D2C),
-        onBg = Color(0xFFFFF7ED),
-        onCard = Color(0xFFFED7AA),
-        icon = Color(0xFFFBBF24)
+    ThemePreset.WARM_IVORY -> PresetPalette(
+        isDark = false,
+        primary = Color(0xFFB45309),
+        secondary = Color(0xFF9A3412),
+        tertiary = Color(0xFFD97706),
+        background = Color(0xFFFAF6F0),
+        card = Color(0xFFFFFFFF),
+        elevated = Color(0xFFF2EAE0),
+        onBg = Color(0xFF292524),
+        onCard = Color(0xFF1C1917),
+        icon = Color(0xFFB45309)
     )
 }
 

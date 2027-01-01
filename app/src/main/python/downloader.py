@@ -360,14 +360,14 @@ def _base_ydl_opts(
         "no_color": True,
         "cachedir": False,
         "nocheckcertificate": False,
-        "socket_timeout": 20,
-        "retries": 3,
-        "extractor_retries": 2,
-        "fragment_retries": 3,
-        "file_access_retries": 2,
-        "concurrent_fragment_downloads": 4,
-        "http_chunk_size": 10 * 1024 * 1024,
-        "buffersize": 64 * 1024,
+        "socket_timeout": 30,
+        "retries": 6,
+        "extractor_retries": 3,
+        "fragment_retries": 8,
+        "file_access_retries": 3,
+        "concurrent_fragment_downloads": 8,
+        "http_chunk_size": 16 * 1024 * 1024,
+        "buffersize": 256 * 1024,
         "http_headers": {
             "User-Agent": DESKTOP_USER_AGENT,
             "Accept-Language": "en-US,en;q=0.9",
@@ -861,7 +861,11 @@ def fetch_info(url: str, cookie_file: Optional[str] = None) -> str:
         safe_err = mask_sensitive(str(exc))
         code = classify_error(safe_err)
         if code == "DRM_PROTECTED":
-            return json.dumps({"ok": False, "errorCode": code, "error": safe_err})
+            return json.dumps({
+                "ok": False,
+                "errorCode": code,
+                "error": "This video is protected and cannot be downloaded.",
+            })
         # For YouTube links, ALWAYS try InnerTube before giving up (never return thumbnail-only success!)
         if is_youtube:
             yt_it = _extract_youtube_innertube(url, cookie_file)
@@ -1144,7 +1148,7 @@ def download_media(
                     last_err = msg
                     code = classify_error(msg)
                     if code == "DRM_PROTECTED":
-                        return "", msg
+                        return "", "This video is protected and cannot be downloaded."
         return "", last_err
 
     ts = int(time.time() * 1000)
@@ -1226,7 +1230,11 @@ def download_media(
                     return json.dumps({"ok": False, "errorCode": "CANCELLED", "error": "Cancelled by user"})
                 last_mux_err = msg
                 if classify_error(msg) == "DRM_PROTECTED":
-                    return json.dumps({"ok": False, "errorCode": "DRM_PROTECTED", "error": msg})
+                    return json.dumps({
+                        "ok": False,
+                        "errorCode": "DRM_PROTECTED",
+                        "error": "This video is protected and cannot be downloaded.",
+                    })
                 continue
 
     # 3. Combined video+audio progressive download (always contains sound!)

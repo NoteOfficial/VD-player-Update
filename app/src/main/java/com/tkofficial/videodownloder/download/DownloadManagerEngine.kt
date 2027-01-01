@@ -94,7 +94,9 @@ class DownloadManagerEngine(
 
     private companion object {
         const val LOW_STORAGE_THRESHOLD_BYTES = 250L * 1024L * 1024L
+        const val MAX_SYNC_HASH_BYTES = 250L * 1024L * 1024L
         const val STORAGE_WARNING_COOLDOWN_MS = 10L * 60L * 1000L
+        const val STREAM_BUFFER_BYTES = 256 * 1024
     }
 
     init {
@@ -545,7 +547,7 @@ class DownloadManagerEngine(
                 }
 
                 var downloadedSoFar = if (isResuming206) existingBytes else 0L
-                val buffer = ByteArray(128 * 1024)
+                val buffer = ByteArray(STREAM_BUFFER_BYTES)
                 var lastUiUpdateMs = System.currentTimeMillis()
                 var lastDbBytes = downloadedSoFar
                 var lastNotifUpdateMs = 0L
@@ -557,7 +559,7 @@ class DownloadManagerEngine(
                     if (partFile.exists()) partFile.delete()
                     null
                 }
-                val bos = if (raf == null) BufferedOutputStream(FileOutputStream(partFile, false), 128 * 1024) else null
+                val bos = if (raf == null) BufferedOutputStream(FileOutputStream(partFile, false), STREAM_BUFFER_BYTES) else null
 
                 try {
                     bodyStream.use { input ->
@@ -640,11 +642,10 @@ class DownloadManagerEngine(
                     partFile.delete()
                 }
 
-                val sha256 = if (latestSettings.verifySha256AfterDownload) {
+                val finalSize = finalFile.length()
+                val sha256 = if (latestSettings.verifySha256AfterDownload && finalSize in 1L..MAX_SYNC_HASH_BYTES) {
                     FormatUtils.computeFileHash(finalFile, "SHA-256")
                 } else null
-
-                val finalSize = finalFile.length()
                 val updatedEntity = entity.copy(
                     status = "COMPLETED",
                     downloadedBytes = finalSize,
@@ -738,11 +739,11 @@ class DownloadManagerEngine(
     ) {
         val engine = hybridExtractionEngine
         if (engine == null) {
-            failDownload(entity, "Built-in code engine is unavailable in this build.")
+            failDownload(entity, "VIP API is unavailable in this build.")
             return
         }
         if (!FormatUtils.isValidDownloadUrl(spec.sourceUrl, allowHttp = false)) {
-            failDownload(entity, "Only valid https:// URLs are allowed in Built-in Code Engine.")
+            failDownload(entity, "Only valid https:// URLs are allowed in VIP API.")
             return
         }
         val finalFile = File(entity.localPath)
@@ -750,7 +751,7 @@ class DownloadManagerEngine(
         targetDir.mkdirs()
         checkLowStorageWarning(targetDir, settings.notifyStorageWarnings)
         if (!StoragePreflight.hasEnoughSpace(targetDir, entity.totalBytes)) {
-            failDownload(entity, "Insufficient device storage (1.5x safety headroom required).")
+            failDownload(entity, "Insufficient device storage space for this file.")
             return
         }
 
@@ -825,16 +826,22 @@ class DownloadManagerEngine(
             }
 
             if (!outcome.ok || !finalFile.exists() || finalFile.length() == 0L) {
-                val codePrefix = outcome.errorCode?.takeIf { it.isNotBlank() }?.let { "[$it] " }.orEmpty()
-                val msg = LogSanitizer.sanitize(codePrefix + (outcome.errorMessage ?: "Built-in engine download failed."))
+                val msg = if (outcome.errorCode == "DRM_PROTECTED" ||
+                    outcome.errorMessage.orEmpty().contains("DRM", ignoreCase = true)
+                ) {
+                    "This video is protected and cannot be downloaded."
+                } else {
+                    val codePrefix = outcome.errorCode?.takeIf { it.isNotBlank() }?.let { "[$it] " }.orEmpty()
+                    LogSanitizer.sanitize(codePrefix + (outcome.errorMessage ?: "VIP API download failed."))
+                }
                 failDownload(entity, msg)
                 return
             }
 
-            val sha256 = if (latestSettings.verifySha256AfterDownload) {
+            val finalSize = finalFile.length()
+            val sha256 = if (latestSettings.verifySha256AfterDownload && finalSize in 1L..MAX_SYNC_HASH_BYTES) {
                 FormatUtils.computeFileHash(finalFile, "SHA-256")
             } else null
-            val finalSize = finalFile.length()
             val updatedEntity = entity.copy(
                 status = "COMPLETED",
                 downloadedBytes = finalSize,
@@ -887,7 +894,7 @@ class DownloadManagerEngine(
         } catch (t: Throwable) {
             val current = downloadDao.getById(entity.id)
             if (current != null && current.status !in setOf("PAUSED", "CANCELLED", "COMPLETED", "FAILED")) {
-                failDownload(entity, LogSanitizer.sanitize(t.localizedMessage ?: "Built-in engine error (${t.javaClass.simpleName})"))
+                failDownload(entity, LogSanitizer.sanitize(t.localizedMessage ?: "VIP API error (${t.javaClass.simpleName})"))
             }
         }
     }

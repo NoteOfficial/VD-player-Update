@@ -449,10 +449,113 @@ object BrowserAdBlocker {
         "telemetry.mozilla.org",
         "incoming.telemetry.mozilla.org",
         "tracking.rus.miui.com",
+        "tracking.intl.miui.com",
         "bdapi-ads.realmemobile.com",
         "bdapi-in-ads.realmemobile.com",
+        "iot-eu-logser.realme.com",
+        "iot-logser.realme.com",
         "open.oneplus.net",
-        "click.oneplus.cn"
+        "click.oneplus.cn",
+        "ads.oppomobile.com",
+        "adx.ads.oppomobile.com",
+        "ad.xiaomi.com",
+        "admob.xiaomi.com",
+        "api.ad.intl.xiaomi.com",
+        "metrics.mzstatic.com",
+        "analytics-api.samsunghealthcn.com",
+        "samsungcloudsolution.net",
+        "ad.lgappstv.com",
+        "rdx2.lgtvsdp.com",
+        "ibis.lgappstv.com",
+        "smartclip.com",
+        "smartclip.net",
+        "yumenetworks.com",
+        "innovid.com",
+        "tremorhub.com",
+        "adtago.s3.amazonaws.com",
+        "analyticsengine.s3.amazonaws.com",
+        "analytics.s3.amazonaws.com",
+        "advice-ads.s3.amazonaws.com",
+        "advertising-api-eu.amazon.com",
+        "fls-na.amazon.com",
+        "mads.amazon-com.com",
+        "afs.googlesyndication.com",
+        "mediavisor.doubleclick.net",
+        "adclick.g.doubleclick.net",
+        "ads-api.tiktok.com",
+        "analytics-sg.tiktok.com",
+        "ads.tiktok.com",
+        "log-ingestion.tiktokv.com",
+        "log-ingestion-sg.tiktokv.com",
+        "log.sgsnssdk.com",
+        "log.byteoversea.com",
+        "open.byteoversea.com",
+        "ext.vk.com",
+        "r.mradx.net",
+        "banners.adfox.ru",
+        "ads.yap.yahoo.com",
+        "udcm.yahoo.com",
+        "analytics.query.yahoo.com",
+        "partnerads.ysm.yahoo.com",
+        "geo.yahoo.com",
+        "ads.linkedin.com",
+        "ads.pinterest.com",
+        "business.facebook.com",
+        "events.reddit.com",
+        "ads.reddit.com",
+        "rereddit.com",
+        "hotjar.io",
+        "insights.hotjar.com",
+        "identify.hotjar.com",
+        "surveys.hotjar.com",
+        "events.hotjar.io",
+        "freshmarketer.com",
+        "claritybt.freshmarketer.com",
+        "fwtracks.freshmarketer.com",
+        "api.luckyorange.com",
+        "cs.luckyorange.net",
+        "settings.luckyorange.net",
+        "realtime.luckyorange.com",
+        "o2.mouseflow.com",
+        "gtm.mouseflow.com",
+        "tools.mouseflow.com",
+        "cdn-test.mouseflow.com",
+        "api.bugsnag.com",
+        "app.bugsnag.com",
+        "sentry-cdn.com",
+        "monetag.com",
+        "evadav.com",
+        "richpush.co",
+        "richads.com",
+        "pushground.com",
+        "pushame.com",
+        "notix.co",
+        "plugrush.com",
+        "ad-maven.com",
+        "admaven.com",
+        "clksite.com",
+        "clkrev.com",
+        "redirectvoluum.com",
+        "doublepimp.com",
+        "realsrv.com",
+        "syndication.realsrv.com",
+        "magsrv.com",
+        "oclasrv.com",
+        "go.oclasrv.com",
+        "traffichaus.com",
+        "trafficstars.com",
+        "tsyndicate.com",
+        "ero-advertising.com",
+        "adxpansion.com",
+        "adxxx.com",
+        "adbrite.com",
+        "admob.com",
+        "coinhive.com",
+        "coin-hive.com",
+        "jsecoin.com",
+        "cryptoloot.pro",
+        "webminepool.com",
+        "authedmine.com"
     )
 
     /** Generic ad/tracker subdomain prefixes (e.g., ads.example.com, metrics.example.com). */
@@ -604,6 +707,12 @@ object BrowserAdBlocker {
         return false
     }
 
+    /** Returns true if a top-level navigation points to a known ad/popunder/redirect network. */
+    fun shouldBlockNavigation(url: String): Boolean {
+        if (url.isBlank()) return false
+        return shouldBlock(url, isMainFrame = false)
+    }
+
     /** Creates a clean empty response matching the requested resource MIME type so pages don't error out. */
     fun blockedResponseFor(url: String): WebResourceResponse {
         val cleanPath = url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
@@ -629,68 +738,93 @@ object BrowserAdBlocker {
         }
     }
 
-    /** Cosmetic filter CSS + popup/ad-script neutralizer injected into web pages when Ad Block is enabled. */
+    /** Cosmetic filter CSS + popup, fetch, XHR, beacon & dynamic ad-node blocker injected into pages. */
     val COSMETIC_AND_POPUP_SHIELD_JS: String = """
         (function() {
             if (window.__vdShieldInstalled) return;
             window.__vdShieldInstalled = true;
+            var adRx = /doubleclick|googlesyndication|googleadservices|google-analytics|googletagmanager|popads|popcash|propeller|exoclick|adsterra|clickadu|hilltop|trafficjunky|juicyads|adnxs|taboola|outbrain|mgid|monetag|admaven|realsrv|magsrv|tsyndicate|trafficstars|coinhive|cryptoloot|facebook\.net|fbevents|sentry|hotjar|mixpanel|amplitude|clarity\.ms|tiktokv|hicloud|mistat|samsungads|bugsnag|newrelic|datadoghq|luckyorange|mouseflow|freshmarketer|adcolony|applovin|unityads/i;
             try {
-                // Suppress rogue ad popunders / window.open without user gesture
                 var origOpen = window.open;
                 window.open = function(url, name, specs) {
                     if (!url) return null;
-                    var u = String(url).toLowerCase();
-                    if (/doubleclick|googlesyndication|popads|popcash|propeller|exoclick|adsterra|clickadu|hilltop|trafficjunky|juicyads|adnxs|taboola|outbrain|mgid/.test(u)) {
-                        return null;
-                    }
+                    if (adRx.test(String(url))) return null;
                     return origOpen ? origOpen.call(window, url, name, specs) : null;
                 };
             } catch (e) {}
             try {
-                var css = [
-                    'ins.adsbygoogle',
-                    '.adsbygoogle',
-                    '[id^="div-gpt-ad"]',
-                    '[id^="google_ads_"]',
-                    '[data-ad-slot]',
-                    '[data-ad-client]',
-                    '[data-google-query-id]',
-                    '.ad-banner',
-                    '.ad-container',
-                    '.ad-wrapper',
-                    '.ad-unit',
-                    '.adbox',
-                    '.adsbox',
-                    '.advert',
-                    '.advertisement',
-                    '.sponsored-ad',
-                    '.taboola-widget',
-                    '[id^="taboola-"]',
-                    '.OUTBRAIN',
-                    '[class*="mgid"]',
-                    'iframe[src*="doubleclick.net"]',
-                    'iframe[src*="googlesyndication.com"]',
-                    'iframe[src*="adnxs.com"]',
-                    'iframe[src*="popads.net"]',
-                    'iframe[src*="exoclick.com"]',
-                    'iframe[id^="google_ads"]'
-                ].join(',') + ' { display:none !important; visibility:hidden !important; height:0 !important; min-height:0 !important; pointer-events:none !important; }';
-                var style = document.createElement('style');
-                style.setAttribute('data-vd-shield', '1');
-                style.textContent = css;
-                (document.head || document.documentElement).appendChild(style);
+                if (typeof window.fetch === 'function') {
+                    var origFetch = window.fetch.bind(window);
+                    window.fetch = function(input, init) {
+                        try {
+                            var u = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                            if (u && adRx.test(u)) {
+                                return Promise.resolve(new Response('', { status: 200, statusText: 'OK' }));
+                            }
+                        } catch (e) {}
+                        return origFetch(input, init);
+                    };
+                }
             } catch (e) {}
             try {
-                // Neutralize common ad-global bait checks quietly
+                if (window.XMLHttpRequest && XMLHttpRequest.prototype) {
+                    var origXhrOpen = XMLHttpRequest.prototype.open;
+                    XMLHttpRequest.prototype.open = function(method, url) {
+                        if (url && adRx.test(String(url))) {
+                            this.__vdBlocked = true;
+                            return origXhrOpen.call(this, method, 'about:blank', true);
+                        }
+                        this.__vdBlocked = false;
+                        return origXhrOpen.apply(this, arguments);
+                    };
+                }
+            } catch (e) {}
+            try {
                 if (typeof navigator.sendBeacon === 'function') {
                     var origBeacon = navigator.sendBeacon.bind(navigator);
                     navigator.sendBeacon = function(url, data) {
-                        var u = String(url || '').toLowerCase();
-                        if (/analytics|telemetry|metrics|beacon|doubleclick|googlesyndication|facebook\.net|sentry|hotjar|mixpanel|amplitude|clarity\.ms|tiktokv|hicloud|mistat|samsungads/.test(u)) {
-                            return true;
-                        }
+                        if (url && adRx.test(String(url))) return true;
                         return origBeacon(url, data);
                     };
+                }
+            } catch (e) {}
+            var selector = [
+                'ins.adsbygoogle', '.adsbygoogle', '[id^="div-gpt-ad"]', '[id^="google_ads_"]',
+                '[data-ad-slot]', '[data-ad-client]', '[data-google-query-id]',
+                '.ad-banner', '.ad-container', '.ad-wrapper', '.ad-unit', '.ad-slot',
+                '.adbox', '.adsbox', '.advert', '.advertisement', '.sponsored-ad',
+                '.taboola-widget', '[id^="taboola-"]', '.OUTBRAIN', '[class*="mgid"]',
+                '[class*="popunder"]', '[id*="popunder"]',
+                'iframe[src*="doubleclick.net"]', 'iframe[src*="googlesyndication.com"]',
+                'iframe[src*="adnxs.com"]', 'iframe[src*="popads.net"]',
+                'iframe[src*="exoclick.com"]', 'iframe[src*="adsterra"]',
+                'iframe[src*="realsrv"]', 'iframe[id^="google_ads"]'
+            ].join(',');
+            try {
+                var style = document.createElement('style');
+                style.setAttribute('data-vd-shield', '1');
+                style.textContent = selector + ' { display:none !important; visibility:hidden !important; height:0 !important; min-height:0 !important; pointer-events:none !important; }';
+                (document.head || document.documentElement).appendChild(style);
+            } catch (e) {}
+            try {
+                var purge = function() {
+                    try {
+                        var nodes = document.querySelectorAll(selector);
+                        for (var i = 0; i < nodes.length; i++) {
+                            if (nodes[i] && nodes[i].parentNode) nodes[i].style.setProperty('display', 'none', 'important');
+                        }
+                    } catch (e) {}
+                };
+                purge();
+                if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+                    var obs = new MutationObserver(function(muts) {
+                        var hit = false;
+                        for (var i = 0; i < muts.length; i++) {
+                            if (muts[i].addedNodes && muts[i].addedNodes.length) { hit = true; break; }
+                        }
+                        if (hit) purge();
+                    });
+                    obs.observe(document.documentElement, { childList: true, subtree: true });
                 }
             } catch (e) {}
         })();

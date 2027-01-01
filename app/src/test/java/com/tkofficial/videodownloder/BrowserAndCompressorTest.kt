@@ -51,6 +51,14 @@ class BrowserAndCompressorTest {
         }
     }
 
+    @Test
+    fun adBlocker_blocksPopunderAndAdNavigationRedirects() {
+        assertTrue(BrowserAdBlocker.shouldBlockNavigation("https://popads.net/popunder?x=1"))
+        assertTrue(BrowserAdBlocker.shouldBlockNavigation("https://monetag.com/redirect"))
+        assertTrue(BrowserAdBlocker.shouldBlockNavigation("https://doubleclick.net/pcs/click"))
+        assertFalse(BrowserAdBlocker.shouldBlockNavigation("https://www.wikipedia.org/wiki/Video"))
+    }
+
     // ---------- Video Compressor Math ----------
 
     @Test

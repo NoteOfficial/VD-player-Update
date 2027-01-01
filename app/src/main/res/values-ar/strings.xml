@@ -293,6 +293,7 @@
     <string name="menu_storage">محلل التخزين</string>
     <string name="menu_backup">النسخ الاحتياطي والاستعادة</string>
     <string name="menu_legal">المعلومات القانونية والتراخيص</string>
+    <string name="menu_licenses">التراخيص</string>
     <string name="sub_themes">٨ قوالب، ألوان مخصصة، توهج، حواف وخطوط</string>
     <string name="sub_settings">جميع أقسام الإعدادات الستة عشر والأذونات</string>
     <string name="sub_vault">وسائط مشفرة بمخزن مفاتيح أندرويد AES-256-GCM</string>
@@ -439,10 +440,10 @@
     <string name="preset_light">فاتح</string>
     <string name="preset_amoled">أموليد</string>
     <string name="preset_neon">توهج نيون</string>
-    <string name="preset_aurora">أورورا</string>
-    <string name="preset_cyberpunk">سايبربانك</string>
-    <string name="preset_ocean">أزرق محيطي</string>
-    <string name="preset_sunset">غروب</string>
+    <string name="preset_emerald_luxe">إيميرالد لوكس</string>
+    <string name="preset_royal_sapphire">رويال سافاير</string>
+    <string name="preset_crimson_velvet">كريمسون فيلفيت</string>
+    <string name="preset_warm_ivory">وورم آيفوري</string>
     <string name="nav_style_pill">حبة حديثة</string>
     <string name="nav_style_minimal">مسطح بسيط</string>
     <string name="nav_style_floating">شريط عائم</string>
@@ -711,12 +712,12 @@
     <string name="backup_working">جارٍ معالجة النسخة الاحتياطية بأمان…</string>
     <string name="backup_restored_summary">تم التحقق من النسخة — تمت استعادة %1$d عناصر جديدة/محدّثة.</string>
 
-    <string name="engine_mode_title">وضع محرك التنزيل</string>
-    <string name="engine_mode_subtitle">اختر ما إذا كان VD Player يعمل عبر API الرابط أو المحرك المدمج Python/yt-dlp.</string>
-    <string name="engine_mode_api_btn">رابط API</string>
-    <string name="engine_mode_local_btn">المحرك المدمج</string>
-    <string name="engine_mode_api_active">الوضع النشط: رابط API</string>
-    <string name="engine_mode_local_active">الوضع النشط: المحرك المدمج (yt-dlp + certifi + MediaMuxer)</string>
+    <string name="engine_mode_title">وضع API</string>
+    <string name="engine_mode_subtitle">اختر ما إذا كان VD Player يعمل عبر VIP API أو LINK API.</string>
+    <string name="engine_mode_api_btn">LINK API</string>
+    <string name="engine_mode_local_btn">VIP API</string>
+    <string name="engine_mode_api_active">الوضع النشط: LINK API</string>
+    <string name="engine_mode_local_active">الوضع النشط: VIP API</string>
     <string name="engine_compliance_note">قم بتنزيل الوسائط التي تملكها أو لديك إذن بتنزيلها فقط.</string>
     <string name="engine_clean_cache_btn">تنظيف ذاكرة المحرك</string>
     <string name="engine_cache_cleaned">تم تنظيف %1$s من ملفات المحرك المؤقتة.</string>
@@ -734,8 +735,8 @@
     <string name="cookie_vault_diag_btn">تصدير التشخيص الآمن</string>
     <string name="cookie_vault_diag_ok">تم تصدير تقرير التشخيص الآمن.</string>
     <string name="cookie_vault_diag_fail">فشل تصدير تقرير التشخيص.</string>
-    <string name="engine_switched_api">تم التبديل إلى وضع رابط API.</string>
-    <string name="engine_switched_local">تم التبديل إلى وضع المحرك المدمج.</string>
+    <string name="engine_switched_api">تم التبديل إلى وضع LINK API.</string>
+    <string name="engine_switched_local">تم التبديل إلى وضع VIP API.</string>
     <string name="cookie_vault_pick_platform">اختر منصة تسجيل الدخول</string>
     <string name="cookie_vault_close">إغلاق</string>
     <string name="media_tab_video">فيديو</string>

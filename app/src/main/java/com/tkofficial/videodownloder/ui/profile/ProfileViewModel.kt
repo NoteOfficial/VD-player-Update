@@ -791,10 +791,25 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun recoverOrphanVaultFiles() {
+        viewModelScope.launch {
+            val found = vaultRepo.recoverOrphanVaultBlobs()
+            if (found > 0) {
+                _statusMessage.value = "$found unindexed vault file(s) detected. Restore a backup to relink."
+            }
+        }
+    }
+
     fun openVaultItem(item: VaultMetadataEntity) {
         viewModelScope.launch {
             if (item.mediaType == "VIDEO") {
-                val dest = File(app.cacheDir, "vault_play_${item.id}.mp4")
+                val safeExt = item.originalName
+                    .substringAfterLast('.', "mp4")
+                    .lowercase(Locale.US)
+                    .filter { it.isLetterOrDigit() }
+                    .take(6)
+                    .ifBlank { "mp4" }
+                val dest = File(app.cacheDir, "vault_play_${item.id}.$safeExt")
                 val res = vaultRepo.decryptVaultToFile(item, dest)
                 res.onSuccess { file ->
                     _decryptedVideoFile.value = item to file

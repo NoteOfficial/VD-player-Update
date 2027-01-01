@@ -28,10 +28,10 @@ enum class ThemePreset(val displayName: String, @StringRes val labelRes: Int) {
     LIGHT("Light", R.string.preset_light),
     AMOLED("AMOLED", R.string.preset_amoled),
     NEON_GLOW("Neon Glow", R.string.preset_neon),
-    AURORA("Aurora", R.string.preset_aurora),
-    CYBERPUNK("Cyberpunk", R.string.preset_cyberpunk),
-    OCEAN_BLUE("Ocean Blue", R.string.preset_ocean),
-    SUNSET("Sunset", R.string.preset_sunset)
+    EMERALD_LUXE("Emerald Luxe", R.string.preset_emerald_luxe),
+    ROYAL_SAPPHIRE("Royal Sapphire", R.string.preset_royal_sapphire),
+    CRIMSON_VELVET("Crimson Velvet", R.string.preset_crimson_velvet),
+    WARM_IVORY("Warm Ivory", R.string.preset_warm_ivory)
 }
 
 enum class NavStyle(val label: String, @StringRes val labelRes: Int) {

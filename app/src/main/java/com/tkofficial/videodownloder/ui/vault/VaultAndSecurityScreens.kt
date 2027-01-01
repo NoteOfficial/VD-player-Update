@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.view.WindowManager
+import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -163,6 +165,12 @@ fun VaultScreen(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) viewModel.importToVault(uri)
+    }
+
+    LaunchedEffect(unlocked) {
+        if (unlocked) {
+            viewModel.recoverOrphanVaultFiles()
+        }
     }
 
     LaunchedEffect(statusMsg) {
@@ -336,11 +344,20 @@ fun VaultScreen(
         }
     }
 
-    // Decrypted Vault Item Viewer (streaming temp file for videos, sampled bitmap for photos)
+    // Decrypted Vault Item Viewer (streaming temp file via FileProvider for videos, sampled bitmap for photos)
     decryptedVideo?.let { (meta, file) ->
         LaunchedEffect(meta.id, file.absolutePath) {
             viewModel.closeVaultPreview()
-            onPlayDecryptedVideo(android.net.Uri.fromFile(file).toString(), meta.originalName)
+            if (file.exists() && file.length() > 0L) {
+                val safeUri = runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                }.getOrElse {
+                    android.net.Uri.fromFile(file)
+                }
+                onPlayDecryptedVideo(safeUri.toString(), meta.originalName)
+            } else {
+                snackbarHostState.showSnackbar("Unable to open private video.")
+            }
         }
     }
 
@@ -569,13 +586,10 @@ fun SecurityCenterScreen(
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val pinState by viewModel.pinState.collectAsStateWithLifecycle()
-    val report by viewModel.integrityReport.collectAsStateWithLifecycle()
     val statusMsg by viewModel.statusMessage.collectAsStateWithLifecycle()
 
-    val scope = rememberCoroutineScope()
     var showPinSetupDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { viewModel.runIntegrityAudit() }
     LaunchedEffect(statusMsg) {
         statusMsg?.let {
             snackbarHostState.showSnackbar(it)
@@ -584,18 +598,28 @@ fun SecurityCenterScreen(
     }
 
     val biometricSupported = remember {
-        BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        BiometricManager.from(context).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
-    val checklistItems = remember(pinState.first, report, settings.verifySha256AfterDownload, settings.browserAdBlockEnabled, settings.hideThumbnailsInRecents) {
+    val checklistItems = remember(
+        pinState.first,
+        settings.appLockEnabled,
+        settings.biometricEnabled,
+        biometricSupported,
+        settings.verifySha256AfterDownload,
+        settings.browserAdBlockEnabled,
+        settings.hideThumbnailsInRecents
+    ) {
         listOf(
-            SecurityCheckItem("App & Vault PIN", pinState.first != null, "Required to lock private vault and app"),
-            SecurityCheckItem("AES-256 Hardware Keystore", report?.keystoreAvailable == true, "Vault keys stay inside Android Keystore"),
-            SecurityCheckItem("Developer Identity Verified", report?.developerIdentityValid == true, "Matches official publisher metadata"),
-            SecurityCheckItem("Package Integrity Verified", report?.packageValid == true, "Checks installed package name authenticity"),
-            SecurityCheckItem("Download SHA-256 Verification", settings.verifySha256AfterDownload, "Computes digest after downloads complete"),
-            SecurityCheckItem("Browser Ad & Tracker Shield", settings.browserAdBlockEnabled, "Blocks known ad and tracker hosts"),
-            SecurityCheckItem("Recents Screenshot Protection", settings.hideThumbnailsInRecents, "Applies FLAG_SECURE to hide previews")
+            SecurityCheckItem("App & Vault PIN", pinState.first != null, "Locks your private vault and app"),
+            SecurityCheckItem("App Lock", settings.appLockEnabled && pinState.first != null, "Requires unlock when reopening"),
+            SecurityCheckItem("Fingerprint Unlock", settings.biometricEnabled && biometricSupported, "Quick biometric unlock"),
+            SecurityCheckItem("Private Media Vault", pinState.first != null, "Encrypted storage with screenshot blocking"),
+            SecurityCheckItem("Safe Downloads", settings.verifySha256AfterDownload, "Checks file integrity after download"),
+            SecurityCheckItem("Ad & Tracker Shield", settings.browserAdBlockEnabled, "Blocks ads, popups, and trackers"),
+            SecurityCheckItem("Recents Privacy", settings.hideThumbnailsInRecents, "Hides app previews in recent apps")
         )
     }
     val passedCount = checklistItems.count { it.passed }
@@ -782,74 +806,16 @@ fun SecurityCenterScreen(
                 }
             }
 
-            // Integrity Audit & Certificate Fingerprint
-            report?.let { rep ->
-                item {
-                    VaCard {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                if (rep.packageValid && rep.keystoreAvailable && rep.developerIdentityValid) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = if (rep.packageValid && rep.developerIdentityValid) tokens.success else tokens.danger
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.sec_integrity_audit), style = MaterialTheme.typography.titleLarge)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        val pkgStatus = stringResource(if (rep.packageValid) R.string.sec_verified else R.string.sec_mismatch)
-                        val ksStatus = stringResource(if (rep.keystoreAvailable) R.string.sec_active else R.string.sec_unavailable)
-                        val devStatus = stringResource(if (rep.developerIdentityValid) R.string.sec_verified else R.string.sec_mismatch)
-                        Text(stringResource(R.string.sec_package_name, rep.packageName, pkgStatus), style = MaterialTheme.typography.bodyMedium)
-                        Text(stringResource(R.string.sec_dev_identity_label, devStatus), style = MaterialTheme.typography.bodyMedium)
-                        Text(stringResource(R.string.sec_keystore_label, ksStatus), style = MaterialTheme.typography.bodyMedium)
-                        Text(stringResource(R.string.sec_debuggable, rep.isDebuggableBuild.toString()), style = MaterialTheme.typography.bodyMedium)
-                        Text(stringResource(R.string.sec_debugger, rep.isDebuggerAttached.toString()), style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(stringResource(R.string.sec_cert_sha256), style = MaterialTheme.typography.labelLarge)
-                            VaIconButton(
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("VD Player SHA-256", rep.signingCertSha256))
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Signing certificate fingerprint copied")
-                                    }
-                                },
-                                modifier = Modifier.testTag("sec_copy_fingerprint_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentCopy,
-                                    contentDescription = "Copy fingerprint",
-                                    tint = tokens.primaryAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = rep.signingCertSha256,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (rep.suspiciousEnvironmentFlags.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
-                            VaStatusChip(rep.suspiciousEnvironmentFlags.joinToString(), tokens.warning)
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            stringResource(R.string.sec_audit_note),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        VaOutlinedButton(
-                            onClick = viewModel::runIntegrityAudit,
-                            modifier = Modifier.testTag("sec_rerun_audit_btn")
-                        ) { Text(stringResource(R.string.sec_rerun_audit)) }
-                    }
+            // Concise Licenses Summary (names only)
+            item {
+                VaCard {
+                    Text(stringResource(R.string.menu_licenses), style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Apache 2.0  •  MIT License  •  LGPL v2.1+  •  BSD-3-Clause  •  SIL OFL 1.1  •  Unlicense",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -889,6 +855,12 @@ private fun launchBiometricPrompt(
     negativeText: String,
     onSuccess: () -> Unit
 ) {
+    val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+        BiometricManager.Authenticators.BIOMETRIC_WEAK
+    if (BiometricManager.from(activity).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+        Toast.makeText(activity, activity.getString(R.string.sec_biometric_unavailable), Toast.LENGTH_SHORT).show()
+        return
+    }
     val executor = ContextCompat.getMainExecutor(activity)
     val prompt = BiometricPrompt(
         activity,
@@ -897,11 +869,20 @@ private fun launchBiometricPrompt(
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 onSuccess()
             }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                    errorCode != BiometricPrompt.ERROR_USER_CANCELED
+                ) {
+                    Toast.makeText(activity, errString, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     )
     val info = BiometricPrompt.PromptInfo.Builder()
         .setTitle(title)
         .setSubtitle(subtitle)
+        .setAllowedAuthenticators(authenticators)
         .setNegativeButtonText(negativeText)
         .build()
     prompt.authenticate(info)

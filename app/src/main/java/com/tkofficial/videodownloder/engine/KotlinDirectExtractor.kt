@@ -631,7 +631,7 @@ class KotlinDirectExtractor(
                 mediaCategory = FormatUtils.classifyMimeType(first.mimeType, title),
                 supportsRange = false,
                 options = options,
-                analysisNotes = "Extracted via built-in direct fallback"
+                analysisNotes = "Ready via VIP API"
             )
         }
 

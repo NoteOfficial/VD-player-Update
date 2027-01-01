@@ -26,7 +26,7 @@ class ThemeAndApiPersistenceRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val writerRepo = PreferencesRepository(context)
         val chosenTheme = ThemeConfig(
-            preset = ThemePreset.CYBERPUNK.name,
+            preset = ThemePreset.ROYAL_SAPPHIRE.name,
             reduceMotion = false,
             borderRadiusDp = 22f
         )
@@ -36,11 +36,11 @@ class ThemeAndApiPersistenceRobolectricTest {
         // Simulate app restart with a brand-new PreferencesRepository instance
         val coldStartRepo = PreferencesRepository(context)
         val syncTheme = coldStartRepo.readCachedThemeConfigSync()
-        assertEquals(ThemePreset.CYBERPUNK.name, syncTheme.preset)
+        assertEquals(ThemePreset.ROYAL_SAPPHIRE.name, syncTheme.preset)
         assertEquals(22f, syncTheme.borderRadiusDp, 0.01f)
 
         val asyncSettings = coldStartRepo.settingsFlow.first()
-        assertEquals(ThemePreset.CYBERPUNK.name, asyncSettings.themeConfig.preset)
+        assertEquals(ThemePreset.ROYAL_SAPPHIRE.name, asyncSettings.themeConfig.preset)
         assertEquals(22f, asyncSettings.themeConfig.borderRadiusDp, 0.01f)
     }
 

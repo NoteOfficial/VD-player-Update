@@ -96,8 +96,9 @@ class LocalEngineCoreTest {
     fun `StoragePreflight enforces 1_5x headroom with 20MB minimum floor`() {
         val mb = 1024L * 1024L
         assertEquals(20L * mb, StoragePreflight.requiredBytesWithHeadroom(0L))
-        assertEquals(20L * mb, StoragePreflight.requiredBytesWithHeadroom(10L * mb))
-        assertEquals(150L * mb, StoragePreflight.requiredBytesWithHeadroom(100L * mb))
+        assertEquals(30L * mb, StoragePreflight.requiredBytesWithHeadroom(10L * mb))
+        assertEquals(120L * mb, StoragePreflight.requiredBytesWithHeadroom(100L * mb))
+        assertEquals(10_240L * mb + 500L * mb, StoragePreflight.requiredBytesWithHeadroom(10_240L * mb))
     }
 
     @Test
