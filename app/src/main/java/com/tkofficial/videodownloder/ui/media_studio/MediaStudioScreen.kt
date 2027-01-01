@@ -4,8 +4,11 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +40,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -45,7 +49,9 @@ import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Flip
@@ -63,6 +69,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -79,6 +86,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -147,58 +155,71 @@ fun MediaStudioScreen(
     var flipHorizontal by remember { mutableStateOf(false) }
     var grayscale by remember { mutableStateOf(false) }
 
-    // Video/Audio controls
+    // Video controls (isolated from Audio!)
     var targetVideoHeight by remember { mutableIntStateOf(720) }
-    var trimStartSec by remember { mutableStateOf("0") }
-    var trimEndSec by remember { mutableStateOf("10") }
-    var trimValidationError by remember { mutableStateOf<String?>(null) }
+    var videoTrimStartSec by remember { mutableStateOf("0") }
+    var videoTrimEndSec by remember { mutableStateOf("10") }
+    var videoTrimError by remember { mutableStateOf<String?>(null) }
+    var frameCaptureSec by remember { mutableFloatStateOf(1f) }
 
-    // GIF maker controls
+    // Audio controls (isolated from Video!)
+    var audioTrimStartSec by remember { mutableStateOf("0") }
+    var audioTrimEndSec by remember { mutableStateOf("10") }
+    var audioTrimError by remember { mutableStateOf<String?>(null) }
+
+    // GIF maker & viewer controls
     var gifUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var gifDelayMs by remember { mutableFloatStateOf(450f) }
+    var gifViewerUri by remember { mutableStateOf<Uri?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            selectedUri = uri
-            rotateDegrees = 0f
-            flipHorizontal = false
-            grayscale = false
-            engine.resetState()
-            scope.launch { inspectedInfo = engine.inspectMedia(uri) }
+            if (activeTab == StudioToolTab.GIF) {
+                gifViewerUri = uri
+            } else {
+                selectedUri = uri
+                rotateDegrees = 0f
+                flipHorizontal = false
+                grayscale = false
+                resizeWidth = ""
+                resizeHeight = ""
+                engine.resetState()
+                scope.launch { inspectedInfo = engine.inspectMedia(uri) }
+            }
         }
     }
     val multiGifPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(16)) { uris ->
         if (uris.isNotEmpty()) {
             gifUris = uris
-            selectedUri = null
             engine.resetState()
         }
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             selectedUri = uri
+            videoTrimError = null
             engine.resetState()
             scope.launch {
                 val info = engine.inspectMedia(uri)
                 inspectedInfo = info
-                if (info.durationMs > 1000L) {
-                    trimStartSec = "0"
-                    trimEndSec = (info.durationMs / 1000L).coerceAtMost(30L).toString()
-                }
+                val durSec = (info.durationMs / 1000L).coerceAtLeast(1L)
+                videoTrimStartSec = "0"
+                videoTrimEndSec = durSec.coerceAtMost(30L).toString()
+                frameCaptureSec = (durSec / 2f).coerceAtLeast(0f).coerceAtMost(durSec.toFloat())
             }
         }
     }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             selectedUri = uri
+            audioTrimError = null
             engine.resetState()
             scope.launch {
                 val info = engine.inspectMedia(uri)
                 inspectedInfo = info
-                if (info.durationMs > 1000L) {
-                    trimStartSec = "0"
-                    trimEndSec = (info.durationMs / 1000L).coerceAtMost(30L).toString()
-                }
+                val durSec = (info.durationMs / 1000L).coerceAtLeast(1L)
+                audioTrimStartSec = "0"
+                audioTrimEndSec = durSec.coerceAtMost(30L).toString()
             }
         }
     }
@@ -231,11 +252,14 @@ fun MediaStudioScreen(
                         FilterChip(
                             selected = activeTab == tab,
                             onClick = {
-                                activeTab = tab
-                                selectedUri = null
-                                inspectedInfo = null
-                                trimValidationError = null
-                                engine.resetState()
+                                if (activeTab != tab) {
+                                    activeTab = tab
+                                    selectedUri = null
+                                    inspectedInfo = null
+                                    videoTrimError = null
+                                    audioTrimError = null
+                                    engine.resetState()
+                                }
                             },
                             label = { Text(stringResource(tab.labelRes)) }
                         )
@@ -251,10 +275,14 @@ fun MediaStudioScreen(
                             is StudioJobState.Processing -> {
                                 Text(st.label, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
                                 Spacer(Modifier.height(8.dp))
-                                LinearProgressIndicator(
-                                    progress = { st.progressPercent / 100f },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                if (st.indeterminate) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                } else {
+                                    LinearProgressIndicator(
+                                        progress = { st.progressPercent / 100f },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                                 Spacer(Modifier.height(8.dp))
                                 VaOutlinedButton(onClick = engine::cancelTransformation) {
                                     Text(stringResource(R.string.action_cancel))
@@ -309,6 +337,11 @@ fun MediaStudioScreen(
                     when (tabState) {
                         StudioToolTab.IMAGE -> {
                             VaCard(modifier = Modifier.fillMaxWidth()) {
+                                StudioIntroHeader(
+                                    title = "Image Editor & Converter",
+                                    subtitle = "Compress, resize, rotate, flip, apply grayscale & export JPEG / PNG / WEBP with EXIF auto-fix."
+                                )
+                                Spacer(Modifier.height(12.dp))
                                 VaPrimaryButton(
                                     text = stringResource(R.string.studio_pick_image),
                                     icon = Icons.Rounded.Image,
@@ -319,21 +352,29 @@ fun MediaStudioScreen(
                                 selectedUri?.let { uri ->
                                     Spacer(Modifier.height(12.dp))
                                     val grayMatrix = remember { ColorMatrix().apply { setToSaturation(0f) } }
-                                    AsyncImage(
-                                        model = uri,
-                                        contentDescription = "Selected image preview",
-                                        contentScale = ContentScale.Fit,
-                                        colorFilter = if (grayscale) ColorFilter.colorMatrix(grayMatrix) else null,
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(190.dp)
+                                            .height(210.dp)
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(tokens.elevatedSurface)
-                                            .graphicsLayer {
-                                                rotationZ = rotateDegrees
-                                                scaleX = if (flipHorizontal) -1f else 1f
-                                            }
-                                    )
+                                            .clipToBounds(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AsyncImage(
+                                            model = uri,
+                                            contentDescription = "Selected image preview",
+                                            contentScale = ContentScale.Fit,
+                                            colorFilter = if (grayscale) ColorFilter.colorMatrix(grayMatrix) else null,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(8.dp)
+                                                .graphicsLayer {
+                                                    rotationZ = rotateDegrees
+                                                    scaleX = if (flipHorizontal) -1f else 1f
+                                                }
+                                        )
+                                    }
                                     inspectedInfo?.let { info ->
                                         Spacer(Modifier.height(8.dp))
                                         Text(
@@ -349,7 +390,7 @@ fun MediaStudioScreen(
                                         ) {
                                             Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Rotate")
+                                            Text("Rotate ${rotateDegrees.toInt()}°")
                                         }
                                         VaOutlinedButton(
                                             onClick = { flipHorizontal = !flipHorizontal },
@@ -357,7 +398,7 @@ fun MediaStudioScreen(
                                         ) {
                                             Icon(Icons.Rounded.Flip, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Flip")
+                                            Text(if (flipHorizontal) "Flipped" else "Flip")
                                         }
                                     }
                                     Spacer(Modifier.height(8.dp))
@@ -376,19 +417,24 @@ fun MediaStudioScreen(
                                             FilterChip(selected = imageFormat == fmt, onClick = { imageFormat = fmt }, label = { Text(fmt) })
                                         }
                                     }
-                                    Text(stringResource(R.string.studio_compression_quality, imageQuality.toInt()), style = MaterialTheme.typography.labelLarge)
-                                    Slider(value = imageQuality, valueRange = 10f..100f, onValueChange = { imageQuality = it })
+                                    if (imageFormat != "PNG") {
+                                        Text(stringResource(R.string.studio_compression_quality, imageQuality.toInt()), style = MaterialTheme.typography.labelLarge)
+                                        Slider(value = imageQuality, valueRange = 10f..100f, onValueChange = { imageQuality = it })
+                                    } else {
+                                        Text("PNG is lossless (quality slider not required).", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Spacer(Modifier.height(6.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedTextField(
                                             value = resizeWidth,
-                                            onValueChange = { resizeWidth = it.filter { c -> c.isDigit() } },
+                                            onValueChange = { resizeWidth = it.filter(Char::isDigit) },
                                             label = { Text(stringResource(R.string.studio_width_px)) },
                                             modifier = Modifier.weight(1f),
                                             singleLine = true
                                         )
                                         OutlinedTextField(
                                             value = resizeHeight,
-                                            onValueChange = { resizeHeight = it.filter { c -> c.isDigit() } },
+                                            onValueChange = { resizeHeight = it.filter(Char::isDigit) },
                                             label = { Text(stringResource(R.string.studio_height_px)) },
                                             modifier = Modifier.weight(1f),
                                             singleLine = true
@@ -420,6 +466,11 @@ fun MediaStudioScreen(
 
                         StudioToolTab.VIDEO -> {
                             VaCard(modifier = Modifier.fillMaxWidth()) {
+                                StudioIntroHeader(
+                                    title = "Video Studio Tools",
+                                    subtitle = "Resize/compress MP4, convert H.265/HEVC (with safe fallback), trim clips, mute audio, capture PNG frames, or extract M4A audio."
+                                )
+                                Spacer(Modifier.height(12.dp))
                                 VaPrimaryButton(
                                     text = stringResource(R.string.studio_pick_video),
                                     icon = Icons.Rounded.VideoFile,
@@ -435,6 +486,7 @@ fun MediaStudioScreen(
                                     )
                                 }
                                 if (selectedUri != null) {
+                                    val durationSec = ((inspectedInfo?.durationMs ?: 0L) / 1000f).coerceAtLeast(1f)
                                     Spacer(Modifier.height(10.dp))
                                     Text("Target Resolution", style = MaterialTheme.typography.titleSmall)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -449,49 +501,76 @@ fun MediaStudioScreen(
                                     Spacer(Modifier.height(8.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedTextField(
-                                            value = trimStartSec,
-                                            onValueChange = { trimStartSec = it.filter(Char::isDigit); trimValidationError = null },
+                                            value = videoTrimStartSec,
+                                            onValueChange = { videoTrimStartSec = it.filter(Char::isDigit); videoTrimError = null },
                                             label = { Text(stringResource(R.string.studio_trim_start_s)) },
                                             modifier = Modifier.weight(1f),
                                             singleLine = true
                                         )
                                         OutlinedTextField(
-                                            value = trimEndSec,
-                                            onValueChange = { trimEndSec = it.filter(Char::isDigit); trimValidationError = null },
+                                            value = videoTrimEndSec,
+                                            onValueChange = { videoTrimEndSec = it.filter(Char::isDigit); videoTrimError = null },
                                             label = { Text(stringResource(R.string.studio_trim_end_s)) },
                                             modifier = Modifier.weight(1f),
                                             singleLine = true
                                         )
                                     }
-                                    trimValidationError?.let { err ->
+                                    videoTrimError?.let { err ->
                                         Spacer(Modifier.height(4.dp))
                                         Text(err, color = tokens.danger, style = MaterialTheme.typography.labelSmall)
                                     }
-                                    Spacer(Modifier.height(10.dp))
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("Frame Capture Time: ${frameCaptureSec.toInt()}s / ${durationSec.toInt()}s", style = MaterialTheme.typography.labelLarge)
+                                    Slider(
+                                        value = frameCaptureSec.coerceIn(0f, durationSec),
+                                        valueRange = 0f..durationSec,
+                                        onValueChange = { frameCaptureSec = it }
+                                    )
+                                    Spacer(Modifier.height(8.dp))
                                     val invalidRangeMsg = stringResource(R.string.studio_invalid_trim_range)
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         VaButton(
-                                            onClick = { engine.transformMedia(selectedUri!!, "VIDEO_COMPRESS", targetHeight = targetVideoHeight) },
+                                            onClick = {
+                                                engine.transformMedia(
+                                                    uri = selectedUri!!,
+                                                    mode = "VIDEO_COMPRESS",
+                                                    targetHeight = targetVideoHeight,
+                                                    sourceDurationMs = inspectedInfo?.durationMs ?: 0L
+                                                )
+                                            },
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text("${stringResource(R.string.studio_compress_mp4)} (${targetVideoHeight}p)")
                                         }
                                         VaButton(
-                                            onClick = { engine.transformMedia(selectedUri!!, "VIDEO_HEVC") },
+                                            onClick = {
+                                                engine.transformMedia(
+                                                    uri = selectedUri!!,
+                                                    mode = "VIDEO_HEVC",
+                                                    targetHeight = targetVideoHeight,
+                                                    sourceDurationMs = inspectedInfo?.durationMs ?: 0L
+                                                )
+                                            },
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(stringResource(R.string.studio_convert_hevc))
                                         }
                                         VaButton(
                                             onClick = {
-                                                val s = trimStartSec.toLongOrNull()
-                                                val e = trimEndSec.toLongOrNull()
+                                                val s = videoTrimStartSec.toLongOrNull()
+                                                val e = videoTrimEndSec.toLongOrNull()
                                                 val maxSec = ((inspectedInfo?.durationMs ?: 0L) / 1000L).takeIf { it > 0L }
                                                 if (s == null || e == null || e <= s || (maxSec != null && s >= maxSec)) {
-                                                    trimValidationError = invalidRangeMsg
+                                                    videoTrimError = invalidRangeMsg
                                                 } else {
-                                                    trimValidationError = null
-                                                    engine.transformMedia(selectedUri!!, "VIDEO_TRIM", s * 1000L, e * 1000L)
+                                                    videoTrimError = null
+                                                    engine.transformMedia(
+                                                        uri = selectedUri!!,
+                                                        mode = "VIDEO_TRIM",
+                                                        trimStartMs = s * 1000L,
+                                                        trimEndMs = e * 1000L,
+                                                        sourceDurationMs = inspectedInfo?.durationMs ?: 0L
+                                                    )
                                                 }
                                             },
                                             modifier = Modifier.fillMaxWidth()
@@ -500,7 +579,13 @@ fun MediaStudioScreen(
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                             VaOutlinedButton(
-                                                onClick = { engine.transformMedia(selectedUri!!, "VIDEO_MUTE") },
+                                                onClick = {
+                                                    engine.transformMedia(
+                                                        uri = selectedUri!!,
+                                                        mode = "VIDEO_MUTE",
+                                                        sourceDurationMs = inspectedInfo?.durationMs ?: 0L
+                                                    )
+                                                },
                                                 modifier = Modifier.weight(1f)
                                             ) {
                                                 Icon(Icons.AutoMirrored.Rounded.VolumeOff, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -509,8 +594,9 @@ fun MediaStudioScreen(
                                             }
                                             VaOutlinedButton(
                                                 onClick = {
-                                                    val posMs = (trimStartSec.toLongOrNull() ?: 1L) * 1000L
-                                                    scope.launch { engine.extractVideoFrame(selectedUri!!, posMs) }
+                                                    scope.launch {
+                                                        engine.extractVideoFrame(selectedUri!!, (frameCaptureSec * 1000f).toLong())
+                                                    }
                                                 },
                                                 modifier = Modifier.weight(1f)
                                             ) {
@@ -520,7 +606,13 @@ fun MediaStudioScreen(
                                             }
                                         }
                                         VaOutlinedButton(
-                                            onClick = { engine.transformMedia(selectedUri!!, "EXTRACT_AUDIO") },
+                                            onClick = {
+                                                engine.transformMedia(
+                                                    uri = selectedUri!!,
+                                                    mode = "EXTRACT_AUDIO",
+                                                    sourceDurationMs = inspectedInfo?.durationMs ?: 0L
+                                                )
+                                            },
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(stringResource(R.string.studio_extract_audio))
@@ -532,6 +624,11 @@ fun MediaStudioScreen(
 
                         StudioToolTab.AUDIO -> {
                             VaCard(modifier = Modifier.fillMaxWidth()) {
+                                StudioIntroHeader(
+                                    title = "Audio Cutter & M4A Converter",
+                                    subtitle = "Pick any MP3, WAV, AAC, M4A, or OGG file, trim precisely within its duration, and export clean AAC/M4A."
+                                )
+                                Spacer(Modifier.height(12.dp))
                                 VaPrimaryButton(
                                     text = stringResource(R.string.studio_pick_audio),
                                     icon = Icons.Rounded.AudioFile,
@@ -548,21 +645,21 @@ fun MediaStudioScreen(
                                     Spacer(Modifier.height(10.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedTextField(
-                                            value = trimStartSec,
-                                            onValueChange = { trimStartSec = it.filter(Char::isDigit); trimValidationError = null },
+                                            value = audioTrimStartSec,
+                                            onValueChange = { audioTrimStartSec = it.filter(Char::isDigit); audioTrimError = null },
                                             label = { Text(stringResource(R.string.studio_cut_start_s)) },
                                             modifier = Modifier.weight(1f),
                                             singleLine = true
                                         )
                                         OutlinedTextField(
-                                            value = trimEndSec,
-                                            onValueChange = { trimEndSec = it.filter(Char::isDigit); trimValidationError = null },
+                                            value = audioTrimEndSec,
+                                            onValueChange = { audioTrimEndSec = it.filter(Char::isDigit); audioTrimError = null },
                                             label = { Text(stringResource(R.string.studio_cut_end_s)) },
                                             modifier = Modifier.weight(1f),
                                             singleLine = true
                                         )
                                     }
-                                    trimValidationError?.let { err ->
+                                    audioTrimError?.let { err ->
                                         Spacer(Modifier.height(4.dp))
                                         Text(err, color = tokens.danger, style = MaterialTheme.typography.labelSmall)
                                     }
@@ -570,13 +667,20 @@ fun MediaStudioScreen(
                                     val invalidRangeMsg = stringResource(R.string.studio_invalid_trim_range)
                                     VaButton(
                                         onClick = {
-                                            val s = trimStartSec.toLongOrNull()
-                                            val e = trimEndSec.toLongOrNull()
-                                            if (s == null || e == null || e <= s) {
-                                                trimValidationError = invalidRangeMsg
+                                            val s = audioTrimStartSec.toLongOrNull()
+                                            val e = audioTrimEndSec.toLongOrNull()
+                                            val maxSec = ((inspectedInfo?.durationMs ?: 0L) / 1000L).takeIf { it > 0L }
+                                            if (s == null || e == null || e <= s || (maxSec != null && s >= maxSec)) {
+                                                audioTrimError = invalidRangeMsg
                                             } else {
-                                                trimValidationError = null
-                                                engine.transformMedia(selectedUri!!, "AUDIO_CONVERT", s * 1000L, e * 1000L)
+                                                audioTrimError = null
+                                                engine.transformMedia(
+                                                    uri = selectedUri!!,
+                                                    mode = "AUDIO_CONVERT",
+                                                    trimStartMs = s * 1000L,
+                                                    trimEndMs = e * 1000L,
+                                                    sourceDurationMs = inspectedInfo?.durationMs ?: 0L
+                                                )
                                             }
                                         },
                                         modifier = Modifier.fillMaxWidth()
@@ -589,11 +693,11 @@ fun MediaStudioScreen(
 
                         StudioToolTab.GIF -> {
                             VaCard(modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    "Create Animated GIF (Real GIF89a)",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                StudioIntroHeader(
+                                    title = "Animated GIF Creator & Viewer",
+                                    subtitle = "Select 2–16 photos to build a real looping GIF89a animation, or open any GIF file to preview."
                                 )
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(12.dp))
                                 VaPrimaryButton(
                                     text = "Pick Photos for GIF (${gifUris.size})",
                                     icon = Icons.Rounded.PhotoLibrary,
@@ -607,25 +711,45 @@ fun MediaStudioScreen(
                                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        gifUris.forEach { uri ->
-                                            AsyncImage(
-                                                model = uri,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))
-                                            )
+                                        gifUris.forEachIndexed { idx, uri ->
+                                            Box(modifier = Modifier.size(68.dp)) {
+                                                AsyncImage(
+                                                    model = uri,
+                                                    contentDescription = "GIF Frame ${idx + 1}",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))
+                                                )
+                                                Surface(
+                                                    onClick = {
+                                                        gifUris = gifUris.filterIndexed { i, _ -> i != idx }
+                                                    },
+                                                    shape = CircleShape,
+                                                    color = Color.Black.copy(alpha = 0.65f),
+                                                    modifier = Modifier.align(Alignment.TopEnd).size(24.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(Icons.Rounded.Close, contentDescription = "Remove frame", tint = Color.White, modifier = Modifier.size(14.dp))
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     Spacer(Modifier.height(8.dp))
                                     Text("Frame Delay: ${gifDelayMs.toInt()} ms", style = MaterialTheme.typography.labelLarge)
                                     Slider(value = gifDelayMs, valueRange = 120f..1500f, onValueChange = { gifDelayMs = it })
-                                    VaButton(
-                                        onClick = {
-                                            scope.launch { engine.createGifFromImages(gifUris, delayMs = gifDelayMs.toInt()) }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Export Animated GIF")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        VaOutlinedButton(onClick = { gifUris = emptyList() }, modifier = Modifier.weight(0.8f)) {
+                                            Text("Clear")
+                                        }
+                                        VaButton(
+                                            onClick = {
+                                                scope.launch { engine.createGifFromImages(gifUris, delayMs = gifDelayMs.toInt()) }
+                                            },
+                                            modifier = Modifier.weight(1.4f),
+                                            enabled = gifUris.size >= 2
+                                        ) {
+                                            Text("Export Animated GIF")
+                                        }
                                     }
                                 }
 
@@ -640,7 +764,7 @@ fun MediaStudioScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text(stringResource(R.string.studio_open_gif))
                                 }
-                                selectedUri?.let { uri ->
+                                gifViewerUri?.let { uri ->
                                     Spacer(Modifier.height(10.dp))
                                     val gifRequest = remember(uri) {
                                         ImageRequest.Builder(context).data(uri).size(720).crossfade(false).build()
@@ -649,7 +773,7 @@ fun MediaStudioScreen(
                                         model = gifRequest,
                                         contentDescription = stringResource(R.string.studio_tab_gif),
                                         contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(14.dp))
+                                        modifier = Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(14.dp)).background(tokens.elevatedSurface)
                                     )
                                 }
                             }
@@ -665,6 +789,14 @@ fun MediaStudioScreen(
     }
 }
 
+@Composable
+private fun StudioIntroHeader(title: String, subtitle: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @androidx.annotation.OptIn(ExperimentalGetImage::class)
 @Composable
 private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
@@ -672,6 +804,9 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val tokens = LocalVaTokens.current
 
+    val deviceHasCamera = remember(context) {
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+    }
     var hasCameraPerm by remember {
         mutableStateOf(LocaleHelper.hasCameraPermission(context))
     }
@@ -679,6 +814,7 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
     var activeCamera by remember { mutableStateOf<Camera?>(null) }
     var scannedValue by remember { mutableStateOf<String?>(null) }
     var galleryError by remember { mutableStateOf<String?>(null) }
+    var isDisposed by remember { mutableStateOf(false) }
 
     val scanner = remember { BarcodeScanning.getClient() }
     val galleryQrPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -712,8 +848,11 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            isDisposed = true
+            runCatching { activeCamera?.cameraControl?.enableTorch(false) }
+            torchEnabled = false
             lifecycleOwner.lifecycle.removeObserver(observer)
-            scanner.close()
+            runCatching { scanner.close() }
         }
     }
     val camPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -721,6 +860,11 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
     }
 
     VaCard(modifier = Modifier.fillMaxWidth()) {
+        StudioIntroHeader(
+            title = "QR & Barcode Scanner",
+            subtitle = "Scan QR codes live with camera + flashlight, or decode any QR image from your gallery."
+        )
+        Spacer(Modifier.height(10.dp))
         VaOutlinedButton(
             onClick = { galleryQrPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             modifier = Modifier.fillMaxWidth()
@@ -735,7 +879,13 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
         }
         Spacer(Modifier.height(10.dp))
 
-        if (!hasCameraPerm) {
+        if (!deviceHasCamera) {
+            Text(
+                "No camera detected on this device (PC/Desktop mode). Use 'Scan QR from Gallery' above.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else if (!hasCameraPerm) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, tint = tokens.iconTint, modifier = Modifier.size(44.dp))
                 Spacer(Modifier.height(8.dp))
@@ -768,27 +918,30 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
                         }
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                         cameraProviderFuture.addListener({
-                            val provider = cameraProviderFuture.get()
-                            val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-                            val analysis = ImageAnalysis.Builder()
-                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                .build()
-                                .also { ia ->
-                                    ia.setAnalyzer(executor) { imageProxy ->
-                                        val mediaImage = imageProxy.image
-                                        if (mediaImage != null) {
-                                            val img = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-                                            scanner.process(img)
-                                                .addOnSuccessListener { barcodes ->
-                                                    barcodes.firstOrNull()?.rawValue?.let { v -> scannedValue = v }
-                                                }
-                                                .addOnCompleteListener { imageProxy.close() }
-                                        } else {
-                                            imageProxy.close()
+                            if (isDisposed) return@addListener
+                            runCatching {
+                                val provider = cameraProviderFuture.get()
+                                val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+                                val analysis = ImageAnalysis.Builder()
+                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                    .build()
+                                    .also { ia ->
+                                        ia.setAnalyzer(executor) { imageProxy ->
+                                            val mediaImage = imageProxy.image
+                                            if (mediaImage != null && !isDisposed) {
+                                                val img = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                                                scanner.process(img)
+                                                    .addOnSuccessListener { barcodes ->
+                                                        if (!isDisposed) {
+                                                            barcodes.firstOrNull()?.rawValue?.let { v -> scannedValue = v }
+                                                        }
+                                                    }
+                                                    .addOnCompleteListener { imageProxy.close() }
+                                            } else {
+                                                imageProxy.close()
+                                            }
                                         }
                                     }
-                                }
-                            runCatching {
                                 provider.unbindAll()
                                 activeCamera = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                             }
@@ -797,49 +950,69 @@ private fun QrScannerCard(onSendUrlToDownloader: (String) -> Unit) {
                     },
                     modifier = Modifier.fillMaxSize()
                 )
-                VaIconButton(
-                    onClick = {
-                        torchEnabled = !torchEnabled
-                        activeCamera?.cameraControl?.enableTorch(torchEnabled)
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black.copy(alpha = 0.45f))
+                Surface(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
                 ) {
-                    Icon(
-                        if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                        contentDescription = "Toggle flash",
-                        tint = Color.White
-                    )
+                    VaIconButton(
+                        onClick = {
+                            torchEnabled = !torchEnabled
+                            activeCamera?.cameraControl?.enableTorch(torchEnabled)
+                        }
+                    ) {
+                        Icon(
+                            if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                            contentDescription = "Toggle flashlight",
+                            tint = Color.White
+                        )
+                    }
                 }
             }
         }
 
         scannedValue?.let { value ->
             Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.studio_scanned_result), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-            Text(value, style = MaterialTheme.typography.bodySmall)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                VaOutlinedButton(
-                    onClick = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("QR", value))
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Copy")
-                }
-                if (value.startsWith("https://") || value.startsWith("http://")) {
-                    VaButton(
-                        onClick = { onSendUrlToDownloader(value) },
-                        modifier = Modifier.weight(1.3f)
+            VaCard(highlighted = true, contentPadding = PaddingValues(12.dp)) {
+                Text("Scanned Result", style = MaterialTheme.typography.labelLarge, color = tokens.success)
+                Spacer(Modifier.height(4.dp))
+                Text(value, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VaOutlinedButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("QR", value))
+                            Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Text(stringResource(R.string.browser_send_to_dl))
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Copy")
+                    }
+                    if (value.startsWith("http://", true) || value.startsWith("https://", true)) {
+                        VaButton(
+                            onClick = { onSendUrlToDownloader(value) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Download")
+                        }
+                    }
+                }
+                if (value.startsWith("http://", true) || value.startsWith("https://", true)) {
+                    Spacer(Modifier.height(6.dp))
+                    VaOutlinedButton(
+                        onClick = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(value))) }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Open Link")
                     }
                 }
             }

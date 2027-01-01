@@ -17,6 +17,7 @@ import com.tkofficial.videodownloder.engine.CookieVault
 import com.tkofficial.videodownloder.engine.DeviceGuardMonitor
 import com.tkofficial.videodownloder.engine.HybridExtractionEngine
 import com.tkofficial.videodownloder.media.MediaStudioEngine
+import com.tkofficial.videodownloder.media.VideoCompressorEngine
 import com.tkofficial.videodownloder.models.AppLanguage
 import com.tkofficial.videodownloder.network.ApiConfigManager
 import com.tkofficial.videodownloder.network.LinkAnalyzer
@@ -85,6 +86,11 @@ class AppContainer(context: Context) {
     )
 
     val mediaStudioEngine: MediaStudioEngine = MediaStudioEngine(
+        context = context,
+        galleryDao = database.galleryDao()
+    )
+
+    val videoCompressorEngine: VideoCompressorEngine = VideoCompressorEngine(
         context = context,
         galleryDao = database.galleryDao()
     )

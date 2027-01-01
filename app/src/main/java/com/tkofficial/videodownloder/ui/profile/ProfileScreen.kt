@@ -25,8 +25,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
@@ -80,7 +80,7 @@ fun ProfileScreen(
     onOpenSecurity: () -> Unit,
     onOpenVault: () -> Unit,
     onOpenMediaStudio: () -> Unit,
-    onOpenFileManager: () -> Unit,
+    onOpenVideoCompressor: () -> Unit,
     onOpenStorageAnalyzer: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenBackup: () -> Unit,
@@ -268,7 +268,7 @@ fun ProfileScreen(
                 ControlMenuRow(stringResource(R.string.menu_vault), stringResource(R.string.sub_vault), Icons.Rounded.Lock, onOpenVault, "menu_vault_btn")
                 ControlMenuRow(stringResource(R.string.menu_security), stringResource(R.string.sub_security), Icons.Rounded.Security, onOpenSecurity, "menu_security_btn")
                 ControlMenuRow(stringResource(R.string.menu_media_studio), stringResource(R.string.sub_media_studio), Icons.Rounded.AutoFixHigh, onOpenMediaStudio, "menu_studio_btn")
-                ControlMenuRow(stringResource(R.string.menu_file_manager), stringResource(R.string.sub_file_manager), Icons.Rounded.Folder, onOpenFileManager, "menu_files_btn")
+                ControlMenuRow("Video Compressor", "Shrink video size while keeping HD quality", Icons.Rounded.Compress, onOpenVideoCompressor, "menu_compressor_btn")
                 ControlMenuRow(stringResource(R.string.menu_storage), stringResource(R.string.sub_storage), Icons.Rounded.Storage, onOpenStorageAnalyzer, "menu_storage_btn")
                 ControlMenuRow(stringResource(R.string.notif_center_title), stringResource(R.string.sub_notifications), Icons.Rounded.Notifications, onOpenNotifications, "menu_notif_btn")
                 ControlMenuRow(stringResource(R.string.menu_backup), stringResource(R.string.sub_backup), Icons.Rounded.Backup, onOpenBackup, "menu_backup_btn")

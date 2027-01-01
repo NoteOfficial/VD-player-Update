@@ -14,6 +14,7 @@ sealed interface AppRoute
 @Serializable data object ThemeStudioRoute : AppRoute
 @Serializable data object VaultRoute : AppRoute
 @Serializable data object MediaStudioRoute : AppRoute
+@Serializable data object VideoCompressorRoute : AppRoute
 @Serializable data object FileManagerRoute : AppRoute
 @Serializable data object StorageAnalyzerRoute : AppRoute
 @Serializable data object NotificationCenterRoute : AppRoute

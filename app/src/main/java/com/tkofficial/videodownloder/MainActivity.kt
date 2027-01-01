@@ -24,6 +24,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -51,19 +53,25 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -128,8 +136,12 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.R
 import com.tkofficial.videodownloder.core.DeveloperIdentity
+import com.tkofficial.videodownloder.core.DeviceModeHelper
 import com.tkofficial.videodownloder.core.LocaleHelper
+import com.tkofficial.videodownloder.core.LocalDeviceUiMode
+import com.tkofficial.videodownloder.core.LocalIsPcMode
 import com.tkofficial.videodownloder.models.AppLanguage
+import com.tkofficial.videodownloder.models.DeviceUiMode
 import com.tkofficial.videodownloder.models.IconStyle
 import com.tkofficial.videodownloder.models.NavStyle
 import com.tkofficial.videodownloder.navigation.AppRoute
@@ -149,6 +161,7 @@ import com.tkofficial.videodownloder.navigation.SettingsCenterRoute
 import com.tkofficial.videodownloder.navigation.StorageAnalyzerRoute
 import com.tkofficial.videodownloder.navigation.ThemeStudioRoute
 import com.tkofficial.videodownloder.navigation.VaultRoute
+import com.tkofficial.videodownloder.navigation.VideoCompressorRoute
 import com.tkofficial.videodownloder.navigation.VideoPlaybackRoute
 import com.tkofficial.videodownloder.ui.browser.BrowserScreen
 import com.tkofficial.videodownloder.ui.browser.BrowserViewModel
@@ -167,6 +180,7 @@ import com.tkofficial.videodownloder.ui.gallery.GalleryViewModel
 import com.tkofficial.videodownloder.ui.home.HomeScreen
 import com.tkofficial.videodownloder.ui.home.HomeViewModel
 import com.tkofficial.videodownloder.ui.legal.LegalLicensesScreen
+import com.tkofficial.videodownloder.ui.compressor.VideoCompressorScreen
 import com.tkofficial.videodownloder.ui.media_studio.MediaStudioScreen
 import com.tkofficial.videodownloder.ui.player.PlayerScreen
 import com.tkofficial.videodownloder.ui.player.PlayerViewModel
@@ -379,13 +393,30 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                Box(modifier = Modifier.fillMaxSize().background(tokens.background)) {
+                val desktopHardware = remember { DeviceModeHelper.detectDesktopHardware(this@MainActivity) }
+                BoxWithConstraints(modifier = Modifier.fillMaxSize().background(tokens.background)) {
+                    val isPcMode = DeviceModeHelper.resolveIsPcMode(
+                        mode = settings.deviceUiMode,
+                        screenWidthDp = maxWidth.value.toInt(),
+                        smallestScreenWidthDp = LocalConfiguration.current.smallestScreenWidthDp,
+                        hasDesktopHardware = desktopHardware
+                    )
+                    CompositionLocalProvider(
+                        LocalIsPcMode provides isPcMode,
+                        LocalDeviceUiMode provides settings.deviceUiMode
+                    ) {
                     MainNavigationChromeScaffold(
                         navController = navController,
                         playerViewModel = playerViewModel,
                         snackbarHostState = snackbarHostState,
                         tabs = tabs,
                         isInPipMode = isInPipModeState.value,
+                        isPcMode = isPcMode,
+                        deviceUiMode = settings.deviceUiMode,
+                        onSetDeviceUiMode = { nextMode ->
+                            profileViewModel.updateSettings { it.copy(deviceUiMode = nextMode) }
+                        },
+                        onOpenQuickTool = { route -> navController.navigate(route) { launchSingleTop = true } },
                         onNavigateToTab = ::navigateToTopTab
                     ) { innerPadding ->
                                 val navAnimMs = if (tokens.reduceMotion) 0 else tokens.animDurationMs.coerceIn(140, 300)
@@ -476,7 +507,7 @@ class MainActivity : AppCompatActivity() {
                                             onOpenSecurity = { navController.navigate(SecurityCenterRoute) },
                                             onOpenVault = { navController.navigate(VaultRoute) },
                                             onOpenMediaStudio = { navController.navigate(MediaStudioRoute) },
-                                            onOpenFileManager = { navController.navigate(FileManagerRoute) },
+                                            onOpenVideoCompressor = { navController.navigate(VideoCompressorRoute) },
                                             onOpenStorageAnalyzer = { navController.navigate(StorageAnalyzerRoute) },
                                             onOpenNotifications = { navController.navigate(NotificationCenterRoute) },
                                             onOpenBackup = { navController.navigate(BackupRestoreRoute) },
@@ -522,6 +553,13 @@ class MainActivity : AppCompatActivity() {
                                                 homeViewModel.analyzeSingleLink(scannedUrl)
                                                 navigateToTopTab(HomeRoute)
                                             },
+                                            onBack = { navController.popBackStack() }
+                                        )
+                                    }
+
+                                    composable<VideoCompressorRoute> {
+                                        VideoCompressorScreen(
+                                            engine = (application as com.tkofficial.videodownloder.core.DownloaderVaApp).container.videoCompressorEngine,
                                             onBack = { navController.popBackStack() }
                                         )
                                     }
@@ -591,6 +629,7 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 }
                                 }
+                    }
                     }
 
                     // Global App Lock Gate (when enabled by user in Security / Settings)
@@ -744,6 +783,10 @@ private fun MainNavigationChromeScaffold(
     snackbarHostState: SnackbarHostState,
     tabs: List<TopLevelTab>,
     isInPipMode: Boolean,
+    isPcMode: Boolean,
+    deviceUiMode: DeviceUiMode,
+    onSetDeviceUiMode: (DeviceUiMode) -> Unit,
+    onOpenQuickTool: (AppRoute) -> Unit,
     onNavigateToTab: (AppRoute) -> Unit,
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit
 ) {
@@ -764,14 +807,27 @@ private fun MainNavigationChromeScaffold(
         !onVideoRoute
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp && showPrimaryNav
+        val useSideChrome = isPcMode && showPrimaryNav
+        val useExpandedSidebar = useSideChrome && maxWidth >= DeviceModeHelper.PC_SIDEBAR_EXPANDED_WIDTH_DP.dp
+        val toggleTargetMode = if (isPcMode) DeviceUiMode.MOBILE else DeviceUiMode.PC
 
         Row(modifier = Modifier.fillMaxSize()) {
-            if (useRail) {
+            if (useExpandedSidebar) {
+                VaDesktopSidebar(
+                    tabs = tabs,
+                    deviceUiMode = deviceUiMode,
+                    isSelected = { tab -> currentDest?.hasRoute(tab.route::class) == true },
+                    onSelect = onNavigateToTab,
+                    onOpenQuickTool = onOpenQuickTool,
+                    onToggleMode = { onSetDeviceUiMode(toggleTargetMode) }
+                )
+            } else if (useSideChrome) {
                 VaNavigationRail(
                     tabs = tabs,
+                    isPcMode = isPcMode,
                     isSelected = { tab -> currentDest?.hasRoute(tab.route::class) == true },
-                    onSelect = onNavigateToTab
+                    onSelect = onNavigateToTab,
+                    onToggleMode = { onSetDeviceUiMode(toggleTargetMode) }
                 )
             }
 
@@ -792,7 +848,7 @@ private fun MainNavigationChromeScaffold(
                                 onOpenPlayer = { onNavigateToTab(PlayerRoute) }
                             )
                         }
-                        if (showPrimaryNav && !useRail) {
+                        if (showPrimaryNav && !useSideChrome) {
                             VaBottomBar(
                                 tabs = tabs,
                                 isSelected = { tab -> currentDest?.hasRoute(tab.route::class) == true },
@@ -801,7 +857,20 @@ private fun MainNavigationChromeScaffold(
                         }
                     }
                 },
-                content = content
+                content = { innerPadding ->
+                    if (isPcMode && !onVideoRoute) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize().widthIn(max = 1280.dp)) {
+                                content(innerPadding)
+                            }
+                        }
+                    } else {
+                        content(innerPadding)
+                    }
+                }
             )
         }
     }
@@ -1051,10 +1120,169 @@ private fun VaBottomBar(
 }
 
 @Composable
+private fun VaDesktopSidebar(
+    tabs: List<TopLevelTab>,
+    deviceUiMode: DeviceUiMode,
+    isSelected: (TopLevelTab) -> Boolean,
+    onSelect: (AppRoute) -> Unit,
+    onOpenQuickTool: (AppRoute) -> Unit,
+    onToggleMode: () -> Unit
+) {
+    val tokens = LocalVaTokens.current
+    Column(
+        modifier = Modifier
+            .width(220.dp)
+            .fillMaxHeight()
+            .background(tokens.cardSurface)
+            .border(1.dp, tokens.borderSubtle)
+            .padding(horizontal = 12.dp, vertical = 16.dp)
+            .testTag("pc_desktop_sidebar")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_launcher_art),
+                contentDescription = stringResource(R.string.app_name),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+            )
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Text(
+                    text = "PC Desktop",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.primaryAccent
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = tokens.borderSubtle)
+        Spacer(Modifier.height(12.dp))
+
+        tabs.forEach { tab ->
+            val selected = isSelected(tab)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (selected) tokens.primaryAccent.copy(alpha = 0.14f) else Color.Transparent)
+                    .clickable { onSelect(tab.route) }
+                    .padding(horizontal = 12.dp, vertical = 11.dp)
+                    .testTag("sidebar_${tab.testTag}")
+            ) {
+                Icon(
+                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                    contentDescription = stringResource(tab.labelRes),
+                    tint = if (selected) tokens.primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = stringResource(tab.labelRes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) tokens.primaryAccent else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = tokens.borderSubtle)
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "QUICK TOOLS",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+
+        SidebarToolItem("Video Compressor", Icons.Rounded.Compress) { onOpenQuickTool(VideoCompressorRoute) }
+        SidebarToolItem("Media Studio", Icons.Rounded.AutoFixHigh) { onOpenQuickTool(MediaStudioRoute) }
+        SidebarToolItem("Theme Studio", Icons.Rounded.Palette) { onOpenQuickTool(ThemeStudioRoute) }
+
+        Spacer(Modifier.weight(1f))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = tokens.elevatedSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onToggleMode)
+                .testTag("sidebar_mode_toggle")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.PhoneAndroid,
+                    contentDescription = "Switch to Mobile layout",
+                    tint = tokens.primaryAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Mobile Layout", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (deviceUiMode == DeviceUiMode.AUTO) "Auto • PC" else "Manual PC",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SidebarToolItem(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    val tokens = LocalVaTokens.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = tokens.iconTint, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 private fun VaNavigationRail(
     tabs: List<TopLevelTab>,
+    isPcMode: Boolean,
     isSelected: (TopLevelTab) -> Boolean,
-    onSelect: (AppRoute) -> Unit
+    onSelect: (AppRoute) -> Unit,
+    onToggleMode: () -> Unit
 ) {
     val tokens = LocalVaTokens.current
     NavigationRail(
@@ -1081,6 +1309,14 @@ private fun VaNavigationRail(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onToggleMode, modifier = Modifier.padding(bottom = 12.dp).testTag("rail_mode_toggle")) {
+            Icon(
+                imageVector = if (isPcMode) Icons.Rounded.PhoneAndroid else Icons.Rounded.Computer,
+                contentDescription = if (isPcMode) "Switch to Mobile Layout" else "Switch to PC Layout",
+                tint = tokens.primaryAccent
             )
         }
     }

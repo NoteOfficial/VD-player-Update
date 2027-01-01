@@ -381,6 +381,35 @@ fun SettingsCenterScreen(
                             ) {
                                 Text(stringResource(R.string.set_open_theme_studio))
                             }
+                            Spacer(Modifier.height(12.dp))
+                            HorizontalDivider(color = tokens.borderSubtle)
+                            Spacer(Modifier.height(12.dp))
+                            Text("Device Layout Mode", style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Auto detects PC/Chromebook/tablet screens and switches seamlessly between Mobile and PC Desktop layouts.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val modeOptions = listOf(
+                                    com.tkofficial.videodownloder.models.DeviceUiMode.AUTO to "Auto Detect",
+                                    com.tkofficial.videodownloder.models.DeviceUiMode.MOBILE to "Mobile",
+                                    com.tkofficial.videodownloder.models.DeviceUiMode.PC to "PC Desktop"
+                                )
+                                modeOptions.forEach { (mode, label) ->
+                                    FilterChip(
+                                        selected = settings.deviceUiMode == mode,
+                                        onClick = { viewModel.updateSettings { it.copy(deviceUiMode = mode) } },
+                                        label = { Text(label, maxLines = 1) },
+                                        modifier = Modifier.testTag("settings_device_mode_${mode.name.lowercase()}")
+                                    )
+                                }
+                            }
                         }
 
                         SettingsSection.DOWNLOADS -> VaCard {

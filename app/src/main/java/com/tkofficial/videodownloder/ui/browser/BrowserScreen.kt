@@ -5,8 +5,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -47,9 +49,11 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -89,9 +93,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -109,11 +115,14 @@ import com.tkofficial.videodownloder.ui.components.PulsingRippleLoader
 import com.tkofficial.videodownloder.ui.components.VaButton
 import com.tkofficial.videodownloder.ui.components.VaCard
 import com.tkofficial.videodownloder.ui.components.VaIconButton
+import com.tkofficial.videodownloder.ui.components.VaOutlinedButton
 import com.tkofficial.videodownloder.ui.components.VaStatusChip
 import com.tkofficial.videodownloder.ui.components.VaTextButton
 import com.tkofficial.videodownloder.ui.themes.LocalVaTokens
+import com.tkofficial.videodownloder.utilities.FormatUtils
 import kotlinx.coroutines.launch
-import java.io.ByteArrayInputStream
+import org.json.JSONArray
+import org.json.JSONTokener
 
 private val SPEED_DIAL_SITES = listOf(
     "YouTube" to "https://m.youtube.com",
@@ -133,6 +142,7 @@ fun BrowserScreen(
     onSendToDownloader: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val tokens = LocalVaTokens.current
     val scope = rememberCoroutineScope()
 
@@ -141,13 +151,17 @@ fun BrowserScreen(
     val activeIdx by viewModel.activeTabIndex.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val detectedMedia by viewModel.detectedMedia.collectAsStateWithLifecycle()
+    val localDownloads by viewModel.localDownloads.collectAsStateWithLifecycle()
     val adBlockEnabled by viewModel.adBlockEnabled.collectAsStateWithLifecycle()
     val blockedCount by viewModel.blockedCount.collectAsStateWithLifecycle()
     val desktopMode by viewModel.desktopMode.collectAsStateWithLifecycle()
+    val sessionRestored by viewModel.sessionRestored.collectAsStateWithLifecycle()
 
     val currentTab = tabs.getOrElse(activeIdx) { tabs.first() }
     var addressText by remember(currentTab.id, currentTab.url) { mutableStateOf(currentTab.url) }
+    var isAddressFocused by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var webViewInitError by remember { mutableStateOf<String?>(null) }
     var webCanGoBack by remember { mutableStateOf(false) }
@@ -165,13 +179,18 @@ fun BrowserScreen(
         viewModel.snifferEnabledSnapshot = settings.browserMediaSnifferEnabled
     }
 
-    BackHandler(enabled = showFindBar || webCanGoBack) {
-        if (showFindBar) {
-            showFindBar = false
-            findQuery = ""
-            webViewRef?.clearMatches()
-        } else {
-            webViewRef?.goBack()
+    BackHandler(enabled = showFindBar || isAddressFocused || webCanGoBack) {
+        when {
+            showFindBar -> {
+                showFindBar = false
+                findQuery = ""
+                webViewRef?.clearMatches()
+            }
+            isAddressFocused -> {
+                focusManager.clearFocus()
+                addressText = currentTab.url
+            }
+            else -> webViewRef?.goBack()
         }
     }
 
@@ -180,19 +199,28 @@ fun BrowserScreen(
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showDetectedSheet by remember { mutableStateOf(false) }
+    var showDownloadsSheet by remember { mutableStateOf(false) }
     var detectedFilter by remember { mutableStateOf<MediaCategory?>(null) }
 
     val isBookmarked = bookmarks.any { it.url == currentTab.url }
     val isHttps = currentTab.url.startsWith("https://", ignoreCase = true)
+    val activeLocalCount = localDownloads.count { it.status == BrowserDownloadStatus.DOWNLOADING }
 
     fun navigateTo(raw: String) {
-        val normalized = viewModel.normalizeInputToUrl(raw, settings.browserHomeUrl)
+        val trimmed = raw.trim()
+        if (trimmed.isNotBlank() && !trimmed.startsWith("http", true)) {
+            viewModel.recordSearchQuery(trimmed)
+        }
+        val normalized = viewModel.normalizeInputToUrl(trimmed, settings.browserHomeUrl)
+        focusManager.clearFocus()
+        isAddressFocused = false
         viewModel.updateActiveTab(url = normalized)
         showSpeedDial = false
         webViewRef?.loadUrl(normalized)
     }
 
-    LaunchedEffect(currentTab.id) {
+    LaunchedEffect(currentTab.id, sessionRestored) {
+        if (!sessionRestored) return@LaunchedEffect
         val wv = webViewRef ?: return@LaunchedEffect
         val restored = viewModel.restoreTabWebViewState(currentTab.id, wv)
         if (!restored && wv.url != currentTab.url) {
@@ -223,7 +251,7 @@ fun BrowserScreen(
             .fillMaxSize()
             .background(tokens.background)
     ) {
-        // Address Bar Row with HTTPS Lock + Clear + Bookmark + Tabs + Menu
+        // Address Bar Row with HTTPS Lock + Clear + Bookmark + Downloads + Tabs + Menu
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -234,7 +262,10 @@ fun BrowserScreen(
             OutlinedTextField(
                 value = addressText,
                 onValueChange = { addressText = it },
-                modifier = Modifier.weight(1f).testTag("browser_url_input"),
+                modifier = Modifier
+                    .weight(1f)
+                    .onFocusChanged { isAddressFocused = it.isFocused }
+                    .testTag("browser_url_input"),
                 placeholder = { Text(stringResource(R.string.browser_url_hint)) },
                 singleLine = true,
                 leadingIcon = {
@@ -250,7 +281,7 @@ fun BrowserScreen(
                 shape = RoundedCornerShape(tokens.smallRadius),
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (addressText.isNotEmpty() && addressText != currentTab.url) {
+                        if (isAddressFocused && addressText.isNotEmpty()) {
                             VaIconButton(onClick = { addressText = "" }) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Clear URL", modifier = Modifier.size(18.dp))
                             }
@@ -268,17 +299,30 @@ fun BrowserScreen(
                 }
             )
             Spacer(Modifier.width(2.dp))
-            VaIconButton(onClick = { showTabsDialog = true }, modifier = Modifier.size(48.dp)) {
+            VaIconButton(onClick = { showTabsDialog = true }) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.Tab, contentDescription = stringResource(R.string.browser_tabs), tint = tokens.iconTint)
                     Text(tabs.size.toString(), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                 }
             }
             Box {
-                VaIconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
+                VaIconButton(onClick = { showMenu = true }) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.browser_more), tint = tokens.iconTint)
                 }
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (activeLocalCount > 0) "Local Downloads ($activeLocalCount active)"
+                                else "Local Downloads (${localDownloads.size})"
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            showDownloadsSheet = true
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.browser_send_to_dl)) },
                         leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
@@ -302,7 +346,7 @@ fun BrowserScreen(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Ad Block: ${if (adBlockEnabled) "ON ($blockedCount)" else "OFF"}") },
+                        text = { Text("VD Ad Shield: ${if (adBlockEnabled) "ON ($blockedCount)" else "OFF"}") },
                         leadingIcon = {
                             Icon(
                                 Icons.Rounded.Shield,
@@ -313,6 +357,7 @@ fun BrowserScreen(
                         onClick = {
                             viewModel.toggleAdBlock()
                             showMenu = false
+                            webViewRef?.reload()
                         }
                     )
                     DropdownMenuItem(
@@ -392,8 +437,45 @@ fun BrowserScreen(
             }
         }
 
-        // Quick-Access Speed Dial Strip
-        AnimatedVisibility(visible = showSpeedDial) {
+        // Persistent Recent Searches strip when user focuses address bar
+        AnimatedVisibility(visible = isAddressFocused && recentSearches.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(tokens.elevatedSurface)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(16.dp), tint = tokens.primaryAccent)
+                val filteredSearches = remember(recentSearches, addressText) {
+                    if (addressText.isBlank() || addressText == currentTab.url) recentSearches.take(10)
+                    else recentSearches.filter { it.contains(addressText, ignoreCase = true) }.take(10)
+                }
+                filteredSearches.forEach { q ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = tokens.cardSurface,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                            addressText = q
+                            navigateTo(q)
+                        }
+                    ) {
+                        Text(
+                            text = q,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick-Access Speed Dial Strip + live Ad Block Shield count badge
+        AnimatedVisibility(visible = showSpeedDial || blockedCount > 0) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -403,6 +485,31 @@ fun BrowserScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (adBlockEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = tokens.success.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                viewModel.toggleAdBlock()
+                                webViewRef?.reload()
+                            }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = tokens.success, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = if (blockedCount > 0) "$blockedCount blocked" else "Shield ON",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = tokens.success
+                            )
+                        }
+                    }
+                }
                 SPEED_DIAL_SITES.forEach { (label, siteUrl) ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -415,9 +522,6 @@ fun BrowserScreen(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
-                }
-                if (adBlockEnabled && blockedCount > 0) {
-                    VaStatusChip("Blocked $blockedCount", tokens.success)
                 }
             }
         }
@@ -499,15 +603,18 @@ fun BrowserScreen(
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
                                 this.settings.apply {
-                                    javaScriptEnabled = settings.browserJavaScriptEnabled
+                                    javaScriptEnabled = latestJsEnabled
                                     domStorageEnabled = true
+                                    databaseEnabled = true
                                     allowFileAccess = false
                                     allowContentAccess = false
                                     @Suppress("DEPRECATION")
                                     allowFileAccessFromFileURLs = false
                                     @Suppress("DEPRECATION")
                                     allowUniversalAccessFromFileURLs = false
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                    javaScriptCanOpenWindowsAutomatically = false
+                                    setSupportMultipleWindows(true)
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                         safeBrowsingEnabled = true
                                     }
@@ -518,6 +625,25 @@ fun BrowserScreen(
                                     displayZoomControls = false
                                     userAgentString = if (latestDesktopMode) HybridExtractionEngine.DESKTOP_UA else HybridExtractionEngine.MOBILE_UA
                                 }
+                                CookieManager.getInstance().setAcceptCookie(true)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, !viewModel.adBlockEnabledSnapshot)
+
+                                // Real local-storage download listener for ANY file tapped in the browser
+                                setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, _ ->
+                                    if (!dlUrl.isNullOrBlank()) {
+                                        viewModel.startLocalDownload(
+                                            url = dlUrl,
+                                            userAgent = userAgent,
+                                            contentDisposition = contentDisposition,
+                                            mimeType = mimetype,
+                                            referer = url
+                                        )
+                                        showDownloadsSheet = true
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Downloading to Downloads/VDPlayer…")
+                                        }
+                                    }
+                                }
 
                                 webChromeClient = object : WebChromeClient() {
                                     private var lastProgress = -1
@@ -526,18 +652,56 @@ fun BrowserScreen(
                                             lastProgress = newProgress
                                             viewModel.updateActiveTab(progress = newProgress, isLoading = newProgress < 100)
                                         }
+                                        if (newProgress >= 35 && viewModel.adBlockEnabledSnapshot) {
+                                            view?.evaluateJavascript(BrowserAdBlocker.COSMETIC_AND_POPUP_SHIELD_JS, null)
+                                        }
                                     }
 
                                     override fun onReceivedTitle(view: WebView?, title: String?) {
                                         if (!title.isNullOrBlank()) viewModel.updateActiveTab(title = title)
                                     }
+
+                                    // Block unwanted ad popups & popunders cleanly
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: Message?
+                                    ): Boolean {
+                                        if (!isUserGesture && viewModel.adBlockEnabledSnapshot) {
+                                            viewModel.recordBlockedPopup()
+                                            return false
+                                        }
+                                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                        val temp = WebView(ctx)
+                                        temp.webViewClient = object : WebViewClient() {
+                                            override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                                                val target = req?.url?.toString().orEmpty()
+                                                if (target.isNotBlank()) {
+                                                    if (viewModel.adBlockEnabledSnapshot && BrowserAdBlocker.shouldBlock(target, false)) {
+                                                        viewModel.recordBlockedPopup()
+                                                    } else {
+                                                        view?.loadUrl(target)
+                                                    }
+                                                }
+                                                temp.destroy()
+                                                return true
+                                            }
+                                        }
+                                        transport.webView = temp
+                                        resultMsg.sendToTarget()
+                                        return true
+                                    }
                                 }
 
                                 webViewClient = object : WebViewClient() {
-                                    override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                         viewModel.clearDetectedMedia()
                                         viewModel.resetBlockedCount()
                                         webCanGoBack = view?.canGoBack() == true
+                                        if (viewModel.adBlockEnabledSnapshot) {
+                                            view?.evaluateJavascript(BrowserAdBlocker.COSMETIC_AND_POPUP_SHIELD_JS, null)
+                                        }
                                     }
 
                                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -561,6 +725,10 @@ fun BrowserScreen(
                                         viewModel.updateActiveTab(url = resolvedUrl, title = pageTitle, isLoading = false, progress = 100)
                                         viewModel.recordVisit(pageTitle, resolvedUrl)
 
+                                        if (viewModel.adBlockEnabledSnapshot) {
+                                            view?.evaluateJavascript(BrowserAdBlocker.COSMETIC_AND_POPUP_SHIELD_JS, null)
+                                        }
+
                                         if (viewModel.snifferEnabledSnapshot) {
                                             view?.evaluateJavascript(
                                                 """
@@ -581,9 +749,9 @@ fun BrowserScreen(
                                                 """.trimIndent()
                                             ) { raw ->
                                                 runCatching {
-                                                    val unwrapped = org.json.JSONTokener(raw ?: return@runCatching).nextValue() as? String
+                                                    val unwrapped = JSONTokener(raw ?: return@runCatching).nextValue() as? String
                                                         ?: return@runCatching
-                                                    val arr = org.json.JSONArray(unwrapped)
+                                                    val arr = JSONArray(unwrapped)
                                                     for (i in 0 until arr.length()) {
                                                         val obj = arr.optJSONObject(i) ?: continue
                                                         val foundUrl = obj.optString("u").trim()
@@ -608,8 +776,9 @@ fun BrowserScreen(
 
                                     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                                         val reqUrl = request?.url?.toString().orEmpty()
-                                        if (reqUrl.isNotBlank() && viewModel.isBlockedTrackerHost(reqUrl)) {
-                                            return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                                        val isMain = request?.isForMainFrame == true
+                                        if (reqUrl.isNotBlank()) {
+                                            viewModel.interceptBlockedRequest(reqUrl, isMain)?.let { return it }
                                         }
                                         runCatching {
                                             if (viewModel.snifferEnabledSnapshot && reqUrl.isNotBlank()) {
@@ -650,6 +819,9 @@ fun BrowserScreen(
                             val desiredUa = if (latestDesktopMode) HybridExtractionEngine.DESKTOP_UA else HybridExtractionEngine.MOBILE_UA
                             if (wv.settings.userAgentString != desiredUa) {
                                 wv.settings.userAgentString = desiredUa
+                            }
+                            runCatching {
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(wv, !adBlockEnabled)
                             }
                         }
                     },
@@ -698,10 +870,18 @@ fun BrowserScreen(
             }
             VaIconButton(onClick = {
                 showSpeedDial = !showSpeedDial
-                viewModel.updateActiveTab(url = settings.browserHomeUrl)
-                webViewRef?.loadUrl(settings.browserHomeUrl)
+                navigateTo(settings.browserHomeUrl)
             }) {
                 Icon(Icons.Rounded.Home, contentDescription = stringResource(R.string.browser_home), tint = tokens.iconTint)
+            }
+            VaIconButton(onClick = { showDownloadsSheet = true }) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.FolderOpen,
+                        contentDescription = "Local Downloads",
+                        tint = if (activeLocalCount > 0) tokens.success else tokens.iconTint
+                    )
+                }
             }
             VaIconButton(onClick = { onSendToDownloader(currentTab.url) }) {
                 Icon(Icons.Rounded.Download, contentDescription = stringResource(R.string.browser_send_to_dl), tint = tokens.primaryAccent)
@@ -709,7 +889,113 @@ fun BrowserScreen(
         }
     }
 
-    // Upgraded Detected Media Sheet (Video / Audio / Photo filter tabs + image thumbnails!)
+    // Local Storage Browser Downloads Bottom Sheet
+    if (showDownloadsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showDownloadsSheet = false },
+            containerColor = tokens.cardSurface
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Local Downloads (Downloads/VDPlayer)",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                    VaTextButton(onClick = { showDownloadsSheet = false }) {
+                        Text(stringResource(R.string.btn_close))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (localDownloads.isEmpty()) {
+                    Text(
+                        "Any file downloaded inside the Browser (ZIP, PDF, APK, video, audio, photo) saves straight to your phone's Downloads/VDPlayer folder.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 20.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.height(300.dp)
+                    ) {
+                        items(localDownloads, key = { it.id }) { item ->
+                            VaCard(contentPadding = PaddingValues(10.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(item.fileName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            val sizeLabel = if (item.totalBytes > 0) {
+                                                "${FormatUtils.formatBytes(item.downloadedBytes)} / ${FormatUtils.formatBytes(item.totalBytes)}"
+                                            } else {
+                                                FormatUtils.formatBytes(item.downloadedBytes)
+                                            }
+                                            Text(
+                                                text = when (item.status) {
+                                                    BrowserDownloadStatus.DOWNLOADING -> "Downloading • $sizeLabel"
+                                                    BrowserDownloadStatus.COMPLETED -> "Saved • $sizeLabel • ${item.savedPathLabel}"
+                                                    BrowserDownloadStatus.FAILED -> "Failed: ${item.error ?: "Error"}"
+                                                    BrowserDownloadStatus.CANCELLED -> "Cancelled"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = when (item.status) {
+                                                    BrowserDownloadStatus.COMPLETED -> tokens.success
+                                                    BrowserDownloadStatus.FAILED -> tokens.danger
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (item.status == BrowserDownloadStatus.DOWNLOADING) {
+                                            VaIconButton(onClick = { viewModel.localDownloader.cancelDownload(item.id) }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Cancel")
+                                            }
+                                        } else {
+                                            VaIconButton(onClick = { viewModel.localDownloader.removeRecord(item.id) }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = "Remove")
+                                            }
+                                        }
+                                    }
+                                    if (item.status == BrowserDownloadStatus.DOWNLOADING) {
+                                        if (item.totalBytes > 0) {
+                                            LinearProgressIndicator(
+                                                progress = { item.progressPercent / 100f },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        } else {
+                                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                        }
+                                    } else if (item.status == BrowserDownloadStatus.COMPLETED) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            VaButton(
+                                                onClick = { viewModel.localDownloader.openDownloadedFile(item) },
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text("Open")
+                                            }
+                                            VaOutlinedButton(
+                                                onClick = { viewModel.localDownloader.shareDownloadedFile(item) },
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(stringResource(R.string.action_share))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+
+    // Upgraded Detected Media Sheet (Save Local OR Send to Smart Downloader!)
     if (showDetectedSheet) {
         val displayed = remember(detectedMedia, detectedFilter) {
             if (detectedFilter == null) detectedMedia else detectedMedia.filter { it.category == detectedFilter }
@@ -740,31 +1026,51 @@ fun BrowserScreen(
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.height(300.dp)) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.height(320.dp)) {
                     items(displayed, key = { it.url }, contentType = { "detected_media" }) { media ->
                         VaCard(contentPadding = PaddingValues(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (media.category == MediaCategory.IMAGE) {
-                                    AsyncImage(
-                                        model = media.url,
-                                        contentDescription = media.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(tokens.elevatedSurface)
-                                    )
-                                    Spacer(Modifier.width(10.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (media.category == MediaCategory.IMAGE) {
+                                        AsyncImage(
+                                            model = media.url,
+                                            contentDescription = media.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(tokens.elevatedSurface)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(media.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(media.url, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Spacer(Modifier.height(4.dp))
+                                        VaStatusChip(media.mimeType, tokens.tertiaryAccent)
+                                    }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(media.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(media.url, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Spacer(Modifier.height(4.dp))
-                                    VaStatusChip(media.mimeType, tokens.tertiaryAccent)
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                VaButton(onClick = {
-                                    showDetectedSheet = false
-                                    onSendToDownloader(media.url)
-                                }) {
-                                    Text(stringResource(R.string.browser_download_btn))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    VaOutlinedButton(
+                                        onClick = {
+                                            viewModel.startLocalDownload(
+                                                url = media.url,
+                                                mimeType = media.mimeType,
+                                                referer = currentTab.url
+                                            )
+                                            showDetectedSheet = false
+                                            showDownloadsSheet = true
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Save Local")
+                                    }
+                                    VaButton(
+                                        onClick = {
+                                            showDetectedSheet = false
+                                            onSendToDownloader(media.url)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(stringResource(R.string.browser_download_btn))
+                                    }
                                 }
                             }
                         }
@@ -824,7 +1130,7 @@ fun BrowserScreen(
         )
     }
 
-    // Bookmarks Dialog with search
+    // Bookmarks Dialog with search + delete
     if (showBookmarksDialog) {
         var bmSearch by remember { mutableStateOf("") }
         val filteredBm = bookmarks.filter { bmSearch.isBlank() || it.title.contains(bmSearch, true) || it.url.contains(bmSearch, true) }
@@ -853,15 +1159,15 @@ fun BrowserScreen(
                                             navigateTo(bm.url)
                                             showBookmarksDialog = false
                                         }
-                                        .padding(vertical = 8.dp),
+                                        .padding(vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(bm.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(bm.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(bm.url, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    VaIconButton(onClick = { viewModel.toggleBookmark(bm.title, bm.url) }, animatePress = false) {
-                                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.vp_remove))
+                                    VaIconButton(onClick = { viewModel.deleteBookmark(bm.url) }, animatePress = false) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete bookmark", modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -873,7 +1179,7 @@ fun BrowserScreen(
         )
     }
 
-    // History Dialog with search
+    // History Dialog with search + recent searches tab
     if (showHistoryDialog) {
         var histSearch by remember { mutableStateOf("") }
         val filteredHist = history.filter { histSearch.isBlank() || it.title.contains(histSearch, true) || it.url.contains(histSearch, true) }
@@ -890,7 +1196,7 @@ fun BrowserScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(8.dp))
-                    LazyColumn(modifier = Modifier.height(220.dp)) {
+                    LazyColumn(modifier = Modifier.height(240.dp)) {
                         if (filteredHist.isEmpty()) {
                             item { Text(stringResource(R.string.browser_no_history)) }
                         } else {
@@ -902,9 +1208,9 @@ fun BrowserScreen(
                                             navigateTo(entry.url)
                                             showHistoryDialog = false
                                         }
-                                        .padding(vertical = 6.dp)
+                                        .padding(vertical = 8.dp)
                                 ) {
-                                    Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(entry.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(entry.url, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
@@ -912,12 +1218,10 @@ fun BrowserScreen(
                     }
                 }
             },
-            confirmButton = {
-                Row {
-                    if (history.isNotEmpty()) {
-                        VaTextButton(onClick = viewModel::clearHistory) { Text(stringResource(R.string.btn_clear)) }
-                    }
-                    VaTextButton(onClick = { showHistoryDialog = false }) { Text(stringResource(R.string.btn_close)) }
+            confirmButton = { VaTextButton(onClick = { showHistoryDialog = false }) { Text(stringResource(R.string.btn_close)) } },
+            dismissButton = {
+                VaTextButton(onClick = { viewModel.clearHistory() }) {
+                    Text(stringResource(R.string.btn_clear), color = tokens.danger)
                 }
             }
         )

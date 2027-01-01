@@ -601,55 +601,326 @@ private fun PresetGridTile(
 ) {
     val preview = remember(preset) { previewPaletteForPreset(preset) }
     val borderColor by animateColorAsState(
-        targetValue = if (selected) preview.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+        targetValue = if (selected) preview.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f),
         animationSpec = tween(160),
         label = "preset_border"
     )
     val interaction = remember { MutableInteractionSource() }
+    val tileShape = RoundedCornerShape(radius)
+    val heroBrush = remember(preview) {
+        Brush.horizontalGradient(listOf(preview.primary, preview.secondary, preview.tertiary))
+    }
+    val softLine = preview.onBg.copy(alpha = if (preview.isDark) 0.18f else 0.12f)
+    val subtleText = preview.onBg.copy(alpha = if (preview.isDark) 0.58f else 0.52f)
+    val cardBorder = preview.primary.copy(alpha = if (preview.isDark) 0.35f else 0.22f)
 
     Surface(
         modifier = modifier
-            .height(66.dp)
             .vaBouncePress(interaction, 0.96f)
-            .clip(RoundedCornerShape(radius))
-            .clickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick),
-        shape = RoundedCornerShape(radius),
+            .clip(tileShape)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onClick
+            ),
+        shape = tileShape,
         color = preview.background,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
-        shadowElevation = if (selected) 4.dp else 0.dp
+        border = BorderStroke(if (selected) 2.5.dp else 1.dp, borderColor),
+        shadowElevation = if (selected) 6.dp else 1.dp
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Coded miniature VD Player Home Screen
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(preview.background)
+                    .padding(horizontal = 7.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                // Mini Top Bar: Logo + Title + action icons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(heroBrush),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(9.dp)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(1.5.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(34.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(preview.onBg.copy(alpha = 0.85f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(24.dp)
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(subtleText.copy(alpha = 0.55f))
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                        repeat(3) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(preview.card)
+                                    .border(0.5.dp, cardBorder, RoundedCornerShape(3.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(3.5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (idx == 1) preview.tertiary else preview.primary)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Mini Smart Downloader Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(preview.card)
+                        .border(0.75.dp, preview.primary.copy(alpha = 0.45f), RoundedCornerShape(7.dp))
+                        .padding(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(42.dp)
+                            .height(3.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(preview.onCard.copy(alpha = 0.85f))
+                    )
+                    // Single / Batch toggle pill
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(preview.elevated)
+                            .padding(1.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(heroBrush)
+                        )
+                        Spacer(Modifier.weight(1f))
+                    }
+                    // URL input box
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(3.5.dp))
+                            .border(0.5.dp, softLine, RoundedCornerShape(3.5.dp))
+                            .padding(horizontal = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(40.dp)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(1.5.dp))
+                                .background(subtleText.copy(alpha = 0.45f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(RoundedCornerShape(1.5.dp))
+                                .background(preview.primary.copy(alpha = 0.25f))
+                        )
+                    }
+                    // Analyze Link CTA button
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(heroBrush),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(26.dp)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(1.5.dp))
+                                .background(Color.White.copy(alpha = 0.9f))
+                        )
+                    }
+                }
+
+                // Mini Quick Access 4 Tiles
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    val tileTints = listOf(preview.primary, preview.tertiary, preview.secondary, preview.primary)
+                    tileTints.forEach { tint ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(16.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(preview.card)
+                                .border(0.5.dp, softLine, RoundedCornerShape(4.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(tint.copy(alpha = 0.22f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(3.5.dp)
+                                        .clip(CircleShape)
+                                        .background(tint)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Mini Recent Activity & Stats 4 Pills
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(preview.card)
+                        .border(0.5.dp, softLine, RoundedCornerShape(5.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.5.dp)
+                ) {
+                    val statColors = listOf(
+                        preview.primary,
+                        Color(0xFFF59E0B),
+                        Color(0xFF22C55E),
+                        preview.tertiary
+                    )
+                    statColors.forEach { c ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(2.5.dp))
+                                .background(c.copy(alpha = if (preview.isDark) 0.20f else 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(8.dp)
+                                    .height(2.dp)
+                                    .clip(RoundedCornerShape(1.dp))
+                                    .background(c)
+                            )
+                        }
+                    }
+                }
+
+                // Mini Bottom Nav Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(preview.card)
+                        .border(0.5.dp, softLine, RoundedCornerShape(5.dp))
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    repeat(5) { idx ->
+                        Box(
+                            modifier = Modifier
+                                .width(if (idx == 0) 14.dp else 7.dp)
+                                .height(if (idx == 0) 7.dp else 5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (idx == 0) preview.primary.copy(alpha = 0.24f) else Color.Transparent
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(3.5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (idx == 0) preview.primary else subtleText.copy(alpha = 0.55f))
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Preset Footer Bar with Name, Color Dots & Selected Checkmark
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(preview.card)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(12.dp).clip(CircleShape).background(preview.primary))
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(preview.secondary))
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(preview.tertiary))
-                }
-                if (selected) {
-                    Icon(
-                        Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = preview.primary,
-                        modifier = Modifier.size(16.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = stringResource(preset.labelRes),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = preview.onCard,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    if (selected) {
+                        Icon(
+                            Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = preview.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(preview.primary))
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(preview.secondary))
+                    }
+                }
             }
-            Text(
-                text = stringResource(preset.labelRes),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = if (preview.isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

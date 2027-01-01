@@ -443,7 +443,10 @@ data class PresetSwatchPreview(
     val secondary: Color,
     val tertiary: Color,
     val background: Color,
-    val card: Color
+    val card: Color,
+    val elevated: Color,
+    val onBg: Color,
+    val onCard: Color
 )
 
 fun previewPaletteForPreset(preset: ThemePreset): PresetSwatchPreview {
@@ -454,6 +457,9 @@ fun previewPaletteForPreset(preset: ThemePreset): PresetSwatchPreview {
         secondary = p.secondary,
         tertiary = p.tertiary,
         background = p.background,
-        card = p.card
+        card = p.card,
+        elevated = p.elevated,
+        onBg = p.onBg,
+        onCard = p.onCard
     )
 }

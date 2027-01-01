@@ -15,6 +15,7 @@ import com.tkofficial.videodownloder.models.ApiPlatformSlot
 import com.tkofficial.videodownloder.models.AppLanguage
 import com.tkofficial.videodownloder.models.AspectRatioMode
 import com.tkofficial.videodownloder.models.DecoderMode
+import com.tkofficial.videodownloder.models.DeviceUiMode
 import com.tkofficial.videodownloder.models.DownloaderEngineMode
 import com.tkofficial.videodownloder.models.PlatformApiEntry
 import com.tkofficial.videodownloder.models.ThemeConfig
@@ -78,6 +79,11 @@ data class AppSettings(
     val browserJavaScriptEnabled: Boolean = true,
     val browserMediaSnifferEnabled: Boolean = true,
     val browserSaveHistory: Boolean = true,
+    val browserAdBlockEnabled: Boolean = true,
+    val browserLastUrl: String = "",
+    val browserRecentSearches: List<String> = emptyList(),
+    val browserTabsJson: String = "",
+    val deviceUiMode: DeviceUiMode = DeviceUiMode.AUTO,
 
     // Network & API Management
     val allowCleartextHttp: Boolean = false,
@@ -154,6 +160,11 @@ class PreferencesRepository(private val context: Context) {
         val BROWSER_JS = booleanPreferencesKey("browser_js")
         val BROWSER_SNIFFER = booleanPreferencesKey("browser_sniffer")
         val BROWSER_HISTORY = booleanPreferencesKey("browser_history")
+        val BROWSER_ADBLOCK = booleanPreferencesKey("browser_adblock_enabled")
+        val BROWSER_LAST_URL = stringPreferencesKey("browser_last_url")
+        val BROWSER_RECENT_SEARCHES = stringPreferencesKey("browser_recent_searches_json")
+        val BROWSER_TABS_JSON = stringPreferencesKey("browser_tabs_json")
+        val DEVICE_UI_MODE = stringPreferencesKey("device_ui_mode")
         val ALLOW_HTTP = booleanPreferencesKey("allow_cleartext_http")
         val TIMEOUT_SEC = intPreferencesKey("request_timeout_sec")
         val CONNECT_TIMEOUT_SEC = intPreferencesKey("connect_timeout_sec")
@@ -245,6 +256,11 @@ class PreferencesRepository(private val context: Context) {
         return json.encodeToString(stringMap)
     }
 
+    private fun decodeStringList(rawJson: String?): List<String> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<String>>(rawJson) }.getOrDefault(emptyList())
+    }
+
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         val langTag = prefs[Keys.LANGUAGE] ?: AppLanguage.ENGLISH.tag
         val lang = AppLanguage.entries.firstOrNull { it.tag == langTag } ?: AppLanguage.ENGLISH
@@ -298,6 +314,13 @@ class PreferencesRepository(private val context: Context) {
             browserJavaScriptEnabled = prefs[Keys.BROWSER_JS] ?: true,
             browserMediaSnifferEnabled = prefs[Keys.BROWSER_SNIFFER] ?: true,
             browserSaveHistory = prefs[Keys.BROWSER_HISTORY] ?: true,
+            browserAdBlockEnabled = prefs[Keys.BROWSER_ADBLOCK] ?: true,
+            browserLastUrl = prefs[Keys.BROWSER_LAST_URL] ?: "",
+            browserRecentSearches = decodeStringList(prefs[Keys.BROWSER_RECENT_SEARCHES]),
+            browserTabsJson = prefs[Keys.BROWSER_TABS_JSON] ?: "",
+            deviceUiMode = runCatching {
+                DeviceUiMode.valueOf(prefs[Keys.DEVICE_UI_MODE] ?: DeviceUiMode.AUTO.name)
+            }.getOrDefault(DeviceUiMode.AUTO),
             allowCleartextHttp = prefs[Keys.ALLOW_HTTP] ?: false,
             requestTimeoutSeconds = (prefs[Keys.TIMEOUT_SEC] ?: 30).coerceIn(10, 120),
             connectTimeoutSeconds = (prefs[Keys.CONNECT_TIMEOUT_SEC] ?: 15).coerceIn(5, 60),
@@ -363,6 +386,13 @@ class PreferencesRepository(private val context: Context) {
                 browserJavaScriptEnabled = prefs[Keys.BROWSER_JS] ?: true,
                 browserMediaSnifferEnabled = prefs[Keys.BROWSER_SNIFFER] ?: true,
                 browserSaveHistory = prefs[Keys.BROWSER_HISTORY] ?: true,
+                browserAdBlockEnabled = prefs[Keys.BROWSER_ADBLOCK] ?: true,
+                browserLastUrl = prefs[Keys.BROWSER_LAST_URL] ?: "",
+                browserRecentSearches = decodeStringList(prefs[Keys.BROWSER_RECENT_SEARCHES]),
+                browserTabsJson = prefs[Keys.BROWSER_TABS_JSON] ?: "",
+                deviceUiMode = runCatching {
+                    DeviceUiMode.valueOf(prefs[Keys.DEVICE_UI_MODE] ?: DeviceUiMode.AUTO.name)
+                }.getOrDefault(DeviceUiMode.AUTO),
                 allowCleartextHttp = prefs[Keys.ALLOW_HTTP] ?: false,
                 requestTimeoutSeconds = prefs[Keys.TIMEOUT_SEC] ?: 30,
                 connectTimeoutSeconds = prefs[Keys.CONNECT_TIMEOUT_SEC] ?: 15,
@@ -422,6 +452,11 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.BROWSER_JS] = updated.browserJavaScriptEnabled
             prefs[Keys.BROWSER_SNIFFER] = updated.browserMediaSnifferEnabled
             prefs[Keys.BROWSER_HISTORY] = updated.browserSaveHistory
+            prefs[Keys.BROWSER_ADBLOCK] = updated.browserAdBlockEnabled
+            prefs[Keys.BROWSER_LAST_URL] = updated.browserLastUrl
+            prefs[Keys.BROWSER_RECENT_SEARCHES] = json.encodeToString(updated.browserRecentSearches.take(30))
+            prefs[Keys.BROWSER_TABS_JSON] = updated.browserTabsJson
+            prefs[Keys.DEVICE_UI_MODE] = updated.deviceUiMode.name
             prefs[Keys.ALLOW_HTTP] = updated.allowCleartextHttp
             prefs[Keys.TIMEOUT_SEC] = updated.requestTimeoutSeconds.coerceIn(10, 120)
             prefs[Keys.CONNECT_TIMEOUT_SEC] = updated.connectTimeoutSeconds.coerceIn(5, 60)

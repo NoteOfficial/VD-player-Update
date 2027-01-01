@@ -2,6 +2,7 @@ package com.tkofficial.videodownloder.ui.browser
 
 import android.app.Application
 import android.os.Bundle
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,12 +22,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as DownloaderVaApp).container
     private val systemDao = container.database.systemDao()
     private val prefsRepo = container.preferencesRepository
+
+    val localDownloader = BrowserLocalDownloader(application, container.okHttpClient)
+    val localDownloads: StateFlow<List<BrowserLocalDownloadItem>> = localDownloader.downloads
 
     val settings: StateFlow<AppSettings> = prefsRepo.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
@@ -57,6 +63,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _desktopMode = MutableStateFlow(false)
     val desktopMode: StateFlow<Boolean> = _desktopMode.asStateFlow()
 
+    private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
+    private val _sessionRestored = MutableStateFlow(false)
+    val sessionRestored: StateFlow<Boolean> = _sessionRestored.asStateFlow()
+
     private val tabWebViewStates = mutableMapOf<String, Bundle>()
 
     @Volatile
@@ -70,18 +82,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
-            val home = prefsRepo.settingsFlow.first().browserHomeUrl.trim()
-            if (home.isNotBlank()) {
-                _tabs.update { current ->
-                    if (current.size == 1 && current[0].url == "https://duckduckgo.com" && current[0].title == "DuckDuckGo") {
-                        val resolvedTitle = FormatUtils.extractHost(home).ifBlank { home }
-                        activeTabTitleSnapshot = resolvedTitle
-                        listOf(current[0].copy(url = home, title = resolvedTitle))
-                    } else {
-                        current
-                    }
-                }
+            val saved = prefsRepo.settingsFlow.first()
+            _adBlockEnabled.value = saved.browserAdBlockEnabled
+            adBlockEnabledSnapshot = saved.browserAdBlockEnabled
+            _recentSearches.value = saved.browserRecentSearches
+
+            val restoredTabs = decodeTabs(saved.browserTabsJson)
+            if (restoredTabs.isNotEmpty()) {
+                _tabs.value = restoredTabs
+                _activeTabIndex.value = 0
+                activeTabTitleSnapshot = restoredTabs[0].title
+            } else {
+                val startUrl = saved.browserLastUrl.takeIf { it.startsWith("http") }
+                    ?: saved.browserHomeUrl.trim().takeIf { it.startsWith("http") }
+                    ?: "https://duckduckgo.com"
+                val resolvedTitle = FormatUtils.extractHost(startUrl).ifBlank { startUrl }
+                activeTabTitleSnapshot = resolvedTitle
+                _tabs.value = listOf(BrowserTab(id = UUID.randomUUID().toString(), title = resolvedTitle, url = startUrl))
             }
+            _sessionRestored.value = true
         }
     }
 
@@ -89,6 +108,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val next = !_adBlockEnabled.value
         _adBlockEnabled.value = next
         adBlockEnabledSnapshot = next
+        viewModelScope.launch {
+            prefsRepo.updateSettings { it.copy(browserAdBlockEnabled = next) }
+        }
     }
 
     fun toggleDesktopMode() {
@@ -99,15 +121,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _blockedCount.value = 0
     }
 
-    fun isBlockedTrackerHost(url: String): Boolean {
-        if (!adBlockEnabledSnapshot) return false
-        val host = runCatching { java.net.URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
-        if (host.isBlank()) return false
-        val matched = TRACKER_HOST_SUFFIXES.any { suffix -> host == suffix || host.endsWith(".$suffix") }
-        if (matched) {
-            _blockedCount.update { it + 1 }
-        }
-        return matched
+    fun interceptBlockedRequest(url: String, isMainFrame: Boolean): WebResourceResponse? {
+        if (!adBlockEnabledSnapshot) return null
+        if (!BrowserAdBlocker.shouldBlock(url, isMainFrame)) return null
+        _blockedCount.update { it + 1 }
+        return BrowserAdBlocker.blockedResponseFor(url)
+    }
+
+    fun recordBlockedPopup() {
+        _blockedCount.update { it + 1 }
     }
 
     fun saveTabWebViewState(tabId: String, webView: WebView) {
@@ -129,6 +151,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         activeTabTitleSnapshot = newTab.title
         _detectedMedia.value = emptyList()
         _blockedCount.value = 0
+        persistSession()
     }
 
     fun selectTab(index: Int) {
@@ -136,6 +159,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             _activeTabIndex.value = index
             activeTabTitleSnapshot = _tabs.value[index].title
             _detectedMedia.value = emptyList()
+            persistSession()
         }
     }
 
@@ -150,21 +174,58 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val nextIdx = _activeTabIndex.value.coerceIn(0, updated.lastIndex)
         _activeTabIndex.value = nextIdx
         activeTabTitleSnapshot = updated.getOrNull(nextIdx)?.title ?: ""
+        persistSession()
     }
 
     fun updateActiveTab(url: String? = null, title: String? = null, isLoading: Boolean? = null, progress: Int? = null) {
         val idx = _activeTabIndex.value
         val list = _tabs.value.toMutableList()
         val current = list.getOrNull(idx) ?: return
+        val updatedUrl = url ?: current.url
         val updatedTitle = title ?: current.title
+        val urlChanged = updatedUrl != current.url
         activeTabTitleSnapshot = updatedTitle
         list[idx] = current.copy(
-            url = url ?: current.url,
+            url = updatedUrl,
             title = updatedTitle,
             isLoading = isLoading ?: current.isLoading,
             progress = progress ?: current.progress
         )
         _tabs.value = list
+        if (urlChanged) {
+            persistSession()
+        }
+    }
+
+    fun recordSearchQuery(rawInput: String) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isBlank()) return
+        val updated = (listOf(trimmed) + _recentSearches.value.filterNot { it.equals(trimmed, ignoreCase = true) }).take(25)
+        _recentSearches.value = updated
+        viewModelScope.launch {
+            prefsRepo.updateSettings { it.copy(browserRecentSearches = updated) }
+            if (settings.value.browserSaveHistory) {
+                val dest = normalizeInputToUrl(trimmed, settings.value.browserHomeUrl)
+                systemDao.insertBrowserHistory(
+                    BrowserHistoryEntity(title = "Search: $trimmed", url = dest)
+                )
+            }
+        }
+    }
+
+    fun removeRecentSearch(query: String) {
+        val updated = _recentSearches.value.filterNot { it == query }
+        _recentSearches.value = updated
+        viewModelScope.launch {
+            prefsRepo.updateSettings { it.copy(browserRecentSearches = updated) }
+        }
+    }
+
+    fun clearRecentSearches() {
+        _recentSearches.value = emptyList()
+        viewModelScope.launch {
+            prefsRepo.updateSettings { it.copy(browserRecentSearches = emptyList()) }
+        }
     }
 
     fun recordVisit(title: String, url: String) {
@@ -186,16 +247,41 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun deleteBookmark(url: String) {
+        viewModelScope.launch { systemDao.deleteBookmarkByUrl(url) }
+    }
+
     fun clearHistory() {
-        viewModelScope.launch { systemDao.clearBrowserHistory() }
+        viewModelScope.launch {
+            systemDao.clearBrowserHistory()
+            _recentSearches.value = emptyList()
+            prefsRepo.updateSettings { it.copy(browserRecentSearches = emptyList()) }
+        }
     }
 
     fun clearDetectedMedia() {
         _detectedMedia.value = emptyList()
     }
 
+    fun startLocalDownload(
+        url: String,
+        userAgent: String? = null,
+        contentDisposition: String? = null,
+        mimeType: String? = null,
+        referer: String? = null
+    ) {
+        localDownloader.enqueueDownload(
+            url = url,
+            userAgent = userAgent,
+            contentDisposition = contentDisposition,
+            mimeType = mimeType,
+            referer = referer
+        )
+    }
+
     fun onMediaUrlSniffed(url: String, mimeType: String, pageTitle: String) {
         if (!url.startsWith("https://") && !url.startsWith("http://")) return
+        if (adBlockEnabledSnapshot && BrowserAdBlocker.shouldBlock(url, false)) return
         val low = url.lowercase()
         if (mimeType.startsWith("image/") &&
             (low.endsWith(".svg") || low.contains("favicon") || low.contains("sprite") ||
@@ -213,7 +299,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun normalizeInputToUrl(input: String, homeUrl: String): String {
         val trimmed = input.trim()
-        if (trimmed.isBlank()) return homeUrl
+        if (trimmed.isBlank()) return homeUrl.ifBlank { "https://duckduckgo.com" }
         return if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
             trimmed
         } else if (trimmed.contains(".") && !trimmed.contains(" ")) {
@@ -223,27 +309,53 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    companion object {
-        private val TRACKER_HOST_SUFFIXES = setOf(
-            "doubleclick.net",
-            "googlesyndication.com",
-            "googleadservices.com",
-            "adservice.google.com",
-            "pagead2.googlesyndication.com",
-            "ads.youtube.com",
-            "scorecardresearch.com",
-            "taboola.com",
-            "outbrain.com",
-            "adnxs.com",
-            "popads.net",
-            "popcash.net",
-            "propellerads.com",
-            "exoclick.com",
-            "moatads.com",
-            "criteo.com",
-            "amazon-adsystem.com",
-            "pubmatic.com",
-            "rubiconproject.com"
-        )
+    private fun persistSession() {
+        val snapshotTabs = _tabs.value.take(12)
+        val activeUrl = snapshotTabs.getOrNull(_activeTabIndex.value)?.url.orEmpty()
+        val encoded = encodeTabs(snapshotTabs)
+        viewModelScope.launch {
+            prefsRepo.updateSettings {
+                it.copy(
+                    browserLastUrl = if (activeUrl.startsWith("http")) activeUrl else it.browserLastUrl,
+                    browserTabsJson = encoded
+                )
+            }
+        }
+    }
+
+    private fun encodeTabs(tabs: List<BrowserTab>): String {
+        val arr = JSONArray()
+        tabs.forEach { t ->
+            if (t.url.startsWith("http")) {
+                arr.put(
+                    JSONObject()
+                        .put("id", t.id)
+                        .put("title", t.title)
+                        .put("url", t.url)
+                )
+            }
+        }
+        return arr.toString()
+    }
+
+    private fun decodeTabs(raw: String): List<BrowserTab> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val u = obj.optString("url")
+                    if (!u.startsWith("http")) continue
+                    add(
+                        BrowserTab(
+                            id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                            title = obj.optString("title").ifBlank { FormatUtils.extractHost(u) },
+                            url = u
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 }

@@ -247,6 +247,13 @@ enum class DownloaderEngineMode {
 }
 
 @Serializable
+enum class DeviceUiMode {
+    AUTO,
+    MOBILE,
+    PC
+}
+
+@Serializable
 data class PlatformApiEntry(
     val slot: String = ApiPlatformSlot.ALL_IN_ONE.name,
     val enabled: Boolean = false,
