@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -34,14 +37,17 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,6 +79,7 @@ import com.tkofficial.videodownloder.ui.components.VaTextButton
 import com.tkofficial.videodownloder.ui.themes.LocalVaTokens
 import com.tkofficial.videodownloder.utilities.FormatUtils
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     viewModel: ProfileViewModel,
@@ -95,6 +103,29 @@ fun ProfileScreen(
     val favorites by viewModel.favoritesCount.collectAsStateWithLifecycle(emptyList())
     val playlists by viewModel.playlistsCount.collectAsStateWithLifecycle(emptyList())
     val vaultItems by viewModel.vaultItems.collectAsStateWithLifecycle()
+    val pinState by viewModel.pinState.collectAsStateWithLifecycle()
+    val integrityReport by viewModel.integrityReport.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.runIntegrityAudit()
+    }
+
+    val securityChecks = listOf(
+        pinState.first != null,
+        integrityReport?.keystoreAvailable == true,
+        integrityReport?.developerIdentityValid == true,
+        integrityReport?.packageValid == true,
+        settings.verifySha256AfterDownload,
+        settings.browserAdBlockEnabled,
+        settings.hideThumbnailsInRecents
+    )
+    val passedSecurityChecks = securityChecks.count { it }
+    val totalSecurityChecks = securityChecks.size
+    val securityScoreColor = when {
+        passedSecurityChecks >= 6 -> tokens.success
+        passedSecurityChecks >= 4 -> tokens.warning
+        else -> tokens.danger
+    }
 
     var showEditUserDialog by remember { mutableStateOf(false) }
 
@@ -252,6 +283,102 @@ fun ProfileScreen(
                     DashStat(stringResource(R.string.profile_stat_favorites), favorites.size.toString(), Modifier.weight(1f))
                     DashStat(stringResource(R.string.profile_stat_playlists), playlists.size.toString(), Modifier.weight(1f))
                     DashStat(stringResource(R.string.profile_stat_vault), vaultItems.size.toString(), Modifier.weight(1f))
+                }
+            }
+        }
+
+        // B2. Live Security & Integrity Summary Card
+        item {
+            VaCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = securityScoreColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Security & Integrity",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    VaStatusChip(
+                        label = "$passedSecurityChecks/$totalSecurityChecks Active",
+                        color = securityScoreColor
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { passedSecurityChecks.toFloat() / totalSecurityChecks.toFloat() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = securityScoreColor,
+                    trackColor = securityScoreColor.copy(alpha = 0.16f)
+                )
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val keystoreOk = integrityReport?.keystoreAvailable == true
+                    val shaOk = settings.verifySha256AfterDownload
+                    val adBlockOk = settings.browserAdBlockEnabled
+                    val appLockOk = settings.appLockEnabled && pinState.first != null
+                    VaStatusChip(
+                        label = if (keystoreOk) "AES-256 Keystore" else "Keystore Check",
+                        color = if (keystoreOk) tokens.success else tokens.warning
+                    )
+                    VaStatusChip(
+                        label = if (shaOk) "SHA-256 Check: ON" else "SHA-256 Check: OFF",
+                        color = if (shaOk) tokens.success else tokens.warning
+                    )
+                    VaStatusChip(
+                        label = if (adBlockOk) "Ad Shield: ON" else "Ad Shield: OFF",
+                        color = if (adBlockOk) tokens.success else tokens.warning
+                    )
+                    VaStatusChip(
+                        label = if (appLockOk) "App Lock: ON" else "App Lock: OFF",
+                        color = if (appLockOk) tokens.success else tokens.warning
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                val certText = integrityReport?.signingCertSha256?.let { fp ->
+                    if (fp.length > 24) "${fp.take(12)}…${fp.takeLast(8)}" else fp
+                } ?: "Checking…"
+                Text(
+                    text = "Signing Cert SHA-256: $certText",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    VaOutlinedButton(
+                        onClick = onOpenSecurity,
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("profile_security_center_btn")
+                    ) {
+                        Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Security Center", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    VaOutlinedButton(
+                        onClick = onOpenLegal,
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).testTag("profile_licenses_btn")
+                    ) {
+                        Icon(Icons.Rounded.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Licenses", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }

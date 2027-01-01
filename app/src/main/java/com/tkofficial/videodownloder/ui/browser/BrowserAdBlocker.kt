@@ -3,7 +3,6 @@ package com.tkofficial.videodownloder.ui.browser
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
 import java.net.URI
-import java.util.Base64
 import java.util.Locale
 
 /**
@@ -13,8 +12,13 @@ import java.util.Locale
  */
 object BrowserAdBlocker {
 
-    private val ONE_BY_ONE_GIF: ByteArray = Base64.getDecoder().decode(
-        "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+    /** 1x1 transparent GIF (42 bytes) — avoids java.util.Base64 (API 26+) so minSdk 24 passes Lint cleanly. */
+    private val ONE_BY_ONE_GIF: ByteArray = byteArrayOf(
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00,
+        0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
+        0x21, 0xF9.toByte(), 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2C,
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02,
+        0x01, 0x44, 0x00, 0x3B
     )
 
     private val EMPTY_BYTES = ByteArray(0)

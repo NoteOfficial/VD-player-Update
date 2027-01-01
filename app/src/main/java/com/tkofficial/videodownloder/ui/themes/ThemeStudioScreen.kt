@@ -28,15 +28,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -87,6 +99,8 @@ fun ThemeStudioScreen(
     onBack: () -> Unit
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val realCompletedCount by viewModel.completedDownloadsCount.collectAsStateWithLifecycle(0)
+    val realTotalBytes by viewModel.totalDownloadedBytes.collectAsStateWithLifecycle(0L)
     var draft by remember { mutableStateOf(settings.themeConfig) }
     fun applyImmediate(next: ThemeConfig) {
         draft = next
@@ -221,6 +235,9 @@ fun ThemeStudioScreen(
                     LiveMiniAppPreviewCard(
                         draft = draft,
                         tokens = tokens,
+                        userDisplayName = settings.userDisplayName,
+                        completedCount = realCompletedCount,
+                        totalDataLabel = com.tkofficial.videodownloder.utilities.FormatUtils.formatBytes(realTotalBytes),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -463,8 +480,17 @@ fun ThemeStudioScreen(
 private fun LiveMiniAppPreviewCard(
     draft: ThemeConfig,
     tokens: VaTokens,
+    userDisplayName: String,
+    completedCount: Int,
+    totalDataLabel: String,
     modifier: Modifier = Modifier
 ) {
+    val navStyle = runCatching { NavStyle.valueOf(draft.navStyle) }.getOrDefault(NavStyle.PILL)
+    val onBg = MaterialTheme.colorScheme.onBackground
+    val onSurfaceVar = MaterialTheme.colorScheme.onSurfaceVariant
+    val smallR = tokens.smallRadius.coerceAtMost(14.dp)
+    val cardR = tokens.cardRadius.coerceAtMost(20.dp)
+
     VaCard(
         modifier = modifier,
         highlighted = true
@@ -480,9 +506,9 @@ private fun LiveMiniAppPreviewCard(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 Text(
-                    text = stringResource(R.string.theme_live_preview_desc),
+                    text = "Exact live preview of VD Player Home screen",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = onSurfaceVar,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -490,27 +516,32 @@ private fun LiveMiniAppPreviewCard(
             VaStatusChip("${draft.borderRadiusDp.toInt()}dp", tokens.primaryAccent)
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
-        // Embedded miniature phone preview
+        // Exact coded replica of VD Player Home screen
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(tokens.smallRadius),
+            shape = RoundedCornerShape(cardR),
             color = tokens.background,
             border = BorderStroke(1.dp, tokens.borderSubtle)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // 1. Exact HomeHeaderRow replica
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(28.dp)
@@ -518,70 +549,306 @@ private fun LiveMiniAppPreviewCard(
                                 .background(tokens.heroGradient),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                         Column {
                             Text(
                                 text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = onBg,
+                                maxLines = 1
                             )
                             Text(
-                                text = "Outfit • Inter • 1080p MP4",
+                                text = userDisplayName.ifBlank { "VD Player" },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = onSurfaceVar,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Icon(
-                        Icons.Rounded.Home,
-                        contentDescription = null,
-                        tint = tokens.iconTint,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(
+                            Icons.Rounded.Search,
+                            Icons.Rounded.Notifications,
+                            Icons.Rounded.Person,
+                            Icons.Rounded.Settings
+                        ).forEach { ic ->
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(tokens.elevatedSurface)
+                                    .border(0.75.dp, tokens.primaryAccent.copy(alpha = 0.42f), RoundedCornerShape(7.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(ic, contentDescription = null, tint = tokens.iconTint, modifier = Modifier.size(13.dp))
+                            }
+                        }
+                    }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // 2. Exact Smart Downloader Hero Card replica
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(cardR))
+                        .background(tokens.cardSurface)
+                        .border(1.dp, tokens.primaryAccent.copy(alpha = 0.55f), RoundedCornerShape(cardR))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
+                    Column {
+                        Text(
+                            text = stringResource(R.string.smart_downloader_title),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.smart_downloader_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = onSurfaceVar,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Single Link / Batch Links segmented toggle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(smallR))
+                            .background(tokens.background.copy(alpha = 0.65f))
+                            .border(0.75.dp, tokens.borderSubtle, RoundedCornerShape(smallR))
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(24.dp)
+                                .clip(RoundedCornerShape((smallR - 2.dp).coerceAtLeast(5.dp)))
+                                .background(tokens.heroGradient),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.mode_single_link),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.weight(1f).height(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.mode_batch_links),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = onSurfaceVar,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // URL Input Field with Paste Box
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(smallR))
+                            .border(0.75.dp, tokens.borderSubtle, RoundedCornerShape(smallR))
+                            .padding(start = 8.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.url_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = onSurfaceVar.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(tokens.primaryAccent.copy(alpha = 0.16f))
+                                .border(0.75.dp, tokens.primaryAccent.copy(alpha = 0.5f), RoundedCornerShape(6.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = tokens.primaryAccent, modifier = Modifier.size(12.dp))
+                        }
+                    }
+
+                    // Full-width Analyze Link CTA Button
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(tokens.smallRadius))
+                            .fillMaxWidth()
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(smallR))
                             .background(tokens.heroGradient),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                             Text(
-                                text = stringResource(R.string.theme_accent_chip),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White
+                                text = stringResource(R.string.btn_process_link),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1
                             )
                         }
                     }
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp),
-                        shape = RoundedCornerShape(tokens.smallRadius),
-                        color = tokens.cardSurface,
-                        border = BorderStroke(1.dp, tokens.borderSubtle)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+                }
+
+                // 3. Exact Quick Access 4 Tiles replica
+                Text(
+                    text = stringResource(R.string.section_quick_access),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = onBg
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val qaItems = listOf(
+                        Triple(stringResource(R.string.qa_video_dl), Icons.Rounded.VideoFile, tokens.primaryAccent),
+                        Triple(stringResource(R.string.qa_audio_dl), Icons.Rounded.AudioFile, tokens.tertiaryAccent),
+                        Triple(stringResource(R.string.qa_image_dl), Icons.Rounded.Image, tokens.secondaryAccent),
+                        Triple(stringResource(R.string.qa_file_manager), Icons.Rounded.Folder, tokens.iconTint)
+                    )
+                    qaItems.forEach { (label, icon, tint) ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(smallR))
+                                .background(tokens.cardSurface)
+                                .border(0.75.dp, tokens.borderSubtle, RoundedCornerShape(smallR))
+                                .padding(vertical = 7.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(tint.copy(alpha = 0.16f))
+                                    .border(0.75.dp, tint.copy(alpha = 0.35f), RoundedCornerShape(7.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+                            }
                             Text(
-                                text = stringResource(R.string.theme_glow_chip, (draft.glowIntensity * 100).toInt()),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = tokens.primaryAccent
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // 4. Exact Recent Activity & Stats 4 Blocks replica
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(smallR))
+                        .background(tokens.cardSurface)
+                        .border(0.75.dp, tokens.borderSubtle, RoundedCornerShape(smallR))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.section_recent_activity),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        val stats = listOf(
+                            Triple(stringResource(R.string.stat_active), "0", tokens.primaryAccent),
+                            Triple(stringResource(R.string.stat_queued), "0", tokens.warning),
+                            Triple(stringResource(R.string.stat_completed), completedCount.toString(), tokens.success),
+                            Triple(stringResource(R.string.stat_total_data), totalDataLabel, tokens.tertiaryAccent)
+                        )
+                        stats.forEach { (lbl, valText, color) ->
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(color.copy(alpha = if (tokens.isDark) 0.16f else 0.11f))
+                                    .border(0.75.dp, color.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .padding(vertical = 5.dp, horizontal = 3.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(valText, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = color, maxLines = 1)
+                                Text(lbl, style = MaterialTheme.typography.labelSmall, color = onSurfaceVar, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+
+                // 5. Exact Bottom Navigation Bar replica (responds live to NavStyle!)
+                val navShape = RoundedCornerShape(if (navStyle == NavStyle.FLOATING) 16.dp else 10.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (navStyle == NavStyle.FLOATING) 6.dp else 0.dp)
+                        .clip(navShape)
+                        .background(if (navStyle == NavStyle.MINIMAL) tokens.background else tokens.cardSurface)
+                        .let { m ->
+                            if (navStyle == NavStyle.MINIMAL) m
+                            else m.border(0.75.dp, tokens.borderSubtle, navShape)
+                        }
+                        .padding(vertical = 6.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceAround
+                ) {
+                    val navItems = listOf(
+                        stringResource(R.string.nav_home) to Icons.Rounded.Home,
+                        stringResource(R.string.nav_gallery) to Icons.Rounded.PhotoLibrary,
+                        stringResource(R.string.nav_player) to Icons.Rounded.PlayCircle,
+                        stringResource(R.string.nav_browser) to Icons.Rounded.Public,
+                        stringResource(R.string.nav_profile) to Icons.Rounded.Person
+                    )
+                    navItems.forEachIndexed { idx, (lbl, icon) ->
+                        val active = idx == 0
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (active && navStyle != NavStyle.MINIMAL) tokens.primaryAccent.copy(alpha = 0.18f)
+                                        else Color.Transparent
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    icon,
+                                    contentDescription = null,
+                                    tint = if (active) tokens.primaryAccent else onSurfaceVar,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = lbl,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (active) tokens.primaryAccent else onSurfaceVar,
+                                maxLines = 1
                             )
                         }
                     }

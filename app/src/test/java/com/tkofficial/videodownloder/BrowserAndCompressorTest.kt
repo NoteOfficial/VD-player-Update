@@ -4,6 +4,7 @@ import com.tkofficial.videodownloder.core.DeviceModeHelper
 import com.tkofficial.videodownloder.media.CompressionPreset
 import com.tkofficial.videodownloder.media.VideoCompressorEngine
 import com.tkofficial.videodownloder.models.DeviceUiMode
+import com.tkofficial.videodownloder.security.DownloadSecurityGuard
 import com.tkofficial.videodownloder.ui.browser.BrowserAdBlocker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,5 +123,71 @@ class BrowserAndCompressorTest {
         assertTrue(DeviceModeHelper.resolveIsPcMode(DeviceUiMode.AUTO, screenWidthDp = 500, smallestScreenWidthDp = 500, hasDesktopHardware = true))
         assertTrue(DeviceModeHelper.resolveIsPcMode(DeviceUiMode.PC, screenWidthDp = 390, smallestScreenWidthDp = 390, hasDesktopHardware = false))
         assertFalse(DeviceModeHelper.resolveIsPcMode(DeviceUiMode.MOBILE, screenWidthDp = 1440, smallestScreenWidthDp = 900, hasDesktopHardware = true))
+    }
+
+    // ---------- Video Compressor 100% Quality Preset ----------
+
+    @Test
+    fun compressor_original100ProducesHigherBitrateAndRespects98PercentCap() {
+        val highBps = VideoCompressorEngine.calculateTargetVideoBitrateBps(
+            preset = CompressionPreset.HIGH_QUALITY,
+            width = 1080,
+            height = 1920,
+            durationMs = 60_000L,
+            sourceBitrateBps = 12_000_000L,
+            customQualityFactor = 0.80f,
+            targetMaxMb = null,
+            muteAudio = false
+        )
+        val full100Bps = VideoCompressorEngine.calculateTargetVideoBitrateBps(
+            preset = CompressionPreset.ORIGINAL_100,
+            width = 1080,
+            height = 1920,
+            durationMs = 60_000L,
+            sourceBitrateBps = 12_000_000L,
+            customQualityFactor = 1.00f,
+            targetMaxMb = null,
+            muteAudio = false
+        )
+        assertTrue("100% Quality ($full100Bps) should exceed 80% High Quality ($highBps)", full100Bps > highBps)
+        assertTrue("100% Quality ($full100Bps) should not exceed 98% source cap", full100Bps <= (12_000_000L * 0.98).toLong())
+    }
+
+    // ---------- Download Security Guard ----------
+
+    @Test
+    fun securityGuard_validatesUrlsProperly() {
+        assertTrue(DownloadSecurityGuard.validateDownloadUrl("https://example.com/video.mp4", allowCleartextHttp = false).allowed)
+        assertFalse(DownloadSecurityGuard.validateDownloadUrl("http://example.com/video.mp4", allowCleartextHttp = false).allowed)
+        assertTrue(DownloadSecurityGuard.validateDownloadUrl("http://example.com/video.mp4", allowCleartextHttp = true).allowed)
+
+        val blocked = listOf(
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://127.0.0.1/secret.mp4",
+            "https://localhost/video.mp4",
+            "https://10.0.0.1/internal.mp4",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://user:pass@example.com/video.mp4",
+            ""
+        )
+        blocked.forEach { url ->
+            assertFalse("Expected URL blocked: $url", DownloadSecurityGuard.validateDownloadUrl(url, allowCleartextHttp = true).allowed)
+        }
+    }
+
+    @Test
+    fun securityGuard_sanitizesFilenamesAndFlagsRiskyExtensions() {
+        val cleaned = DownloadSecurityGuard.sanitizeSafeFileName("../../evil\\name\u0000.mp4")
+        assertFalse(cleaned.contains(".."))
+        assertFalse(cleaned.contains('/'))
+        assertFalse(cleaned.contains('\\'))
+        assertFalse(cleaned.contains('\u0000'))
+        assertTrue(cleaned.endsWith(".mp4"))
+
+        assertTrue(DownloadSecurityGuard.isRiskyExecutableFile("update.apk"))
+        assertTrue(DownloadSecurityGuard.isRiskyExecutableFile("installer.exe"))
+        assertFalse(DownloadSecurityGuard.isRiskyExecutableFile("movie.mp4"))
+        assertFalse(DownloadSecurityGuard.isRiskyExecutableFile("document.pdf"))
     }
 }

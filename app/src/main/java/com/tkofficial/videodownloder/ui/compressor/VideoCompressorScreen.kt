@@ -30,11 +30,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -100,6 +100,7 @@ import com.tkofficial.videodownloder.ui.themes.LocalVaTokens
 import com.tkofficial.videodownloder.utilities.FormatUtils
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -121,6 +122,7 @@ fun VideoCompressorScreen(
     var selectedCodec by remember { mutableStateOf(VideoCodecChoice.H264) }
     var targetShortSide by remember { mutableIntStateOf(CompressionPreset.BALANCED_HD.defaultShortSide) }
     var customQuality by remember { mutableFloatStateOf(CompressionPreset.BALANCED_HD.qualityFactor) }
+    var selectedTargetMb by remember { mutableFloatStateOf(25f) }
     var muteAudio by remember { mutableStateOf(false) }
 
     var showFullPath by remember { mutableStateOf(false) }
@@ -145,7 +147,8 @@ fun VideoCompressorScreen(
     }
 
     val currentMeta = meta
-    val estimatedOut = remember(currentMeta, selectedPreset, selectedCodec, targetShortSide, customQuality, muteAudio) {
+    val effectiveMaxMb = if (selectedPreset == CompressionPreset.SOCIAL_25MB) selectedTargetMb else null
+    val estimatedOut = remember(currentMeta, selectedPreset, selectedCodec, targetShortSide, customQuality, effectiveMaxMb, muteAudio) {
         if (currentMeta == null || currentMeta.durationMs <= 0L) {
             null
         } else {
@@ -161,7 +164,7 @@ fun VideoCompressorScreen(
                 durationMs = currentMeta.durationMs,
                 sourceBitrateBps = currentMeta.bitrateBps,
                 customQualityFactor = customQuality,
-                targetMaxMb = selectedPreset.targetMaxMb,
+                targetMaxMb = effectiveMaxMb,
                 muteAudio = muteAudio || !currentMeta.hasAudio
             )
             val effectiveVideoBps = if (selectedCodec == VideoCodecChoice.HEVC && hevcSupported) {
@@ -172,7 +175,7 @@ fun VideoCompressorScreen(
             val audioBps = if (muteAudio || !currentMeta.hasAudio) 0 else VideoCompressorEngine.DEFAULT_AUDIO_BITRATE_BPS
             val estBytes = VideoCompressorEngine.estimateCompressedBytes(effectiveVideoBps, audioBps, currentMeta.durationMs)
             val pct = VideoCompressorEngine.computeSavedPercent(currentMeta.sizeBytes, estBytes)
-            Triple(estBytes, pct, outW to outH)
+            Pair(Triple(estBytes, pct, outW to outH), effectiveVideoBps)
         }
     }
 
@@ -341,7 +344,7 @@ fun VideoCompressorScreen(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Reduce large phone recordings or downloads by up to 80% while preserving crisp detail.",
+                            "Full 10%–100% quality control — shrink aggressively for sharing or preserve full HD clarity.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -405,7 +408,7 @@ fun VideoCompressorScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (currentMeta.bitrateBps > 0L) {
                                     VaStatusChip(
-                                        label = "${String.format("%.1f", currentMeta.bitrateBps / 1_000_000.0)} Mbps",
+                                        label = "${String.format(Locale.US, "%.1f", currentMeta.bitrateBps / 1_000_000.0)} Mbps",
                                         color = tokens.secondaryAccent
                                     )
                                 }
@@ -524,30 +527,73 @@ fun VideoCompressorScreen(
                         }
                     }
 
-                    // Quality Slider (Custom mode or fine-tune)
-                    AnimatedVisibility(visible = selectedPreset == CompressionPreset.CUSTOM) {
-                        Column(modifier = Modifier.padding(top = 12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Compression Strength / Quality", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "${(customQuality * 100).roundToInt()}%",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = tokens.primaryAccent,
-                                    fontWeight = FontWeight.Bold
-                                )
+                    // Always-visible Full 10%–100% Quality Control
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Video Quality (10%–100%)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        VaStatusChip(
+                            label = "${(customQuality * 100).roundToInt()}%",
+                            color = tokens.primaryAccent
+                        )
+                    }
+                    Slider(
+                        value = customQuality,
+                        onValueChange = {
+                            customQuality = it
+                            if (selectedPreset != CompressionPreset.CUSTOM && selectedPreset != CompressionPreset.SOCIAL_25MB) {
+                                selectedPreset = CompressionPreset.CUSTOM
                             }
-                            Slider(
-                                value = customQuality,
-                                onValueChange = { customQuality = it },
-                                valueRange = 0.15f..1.0f
+                        },
+                        valueRange = 0.10f..1.00f,
+                        modifier = Modifier.testTag("compressor_quality_slider")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(0.20f to "20%", 0.40f to "40%", 0.60f to "60%", 0.80f to "80%", 1.00f to "100%").forEach { (q, lbl) ->
+                            val isActive = kotlin.math.abs(customQuality - q) < 0.025f
+                            FilterChip(
+                                selected = isActive,
+                                onClick = {
+                                    customQuality = q
+                                    selectedPreset = when {
+                                        q >= 0.98f -> CompressionPreset.ORIGINAL_100
+                                        kotlin.math.abs(q - 0.80f) < 0.02f -> CompressionPreset.HIGH_QUALITY
+                                        else -> CompressionPreset.CUSTOM
+                                    }
+                                },
+                                label = { Text(lbl, maxLines = 1) },
+                                modifier = Modifier.testTag("compressor_q_${lbl.removeSuffix("%")}")
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(8.dp))
+                    // Dynamic Target Size Selector (shown when Target Size preset is active)
+                    AnimatedVisibility(visible = selectedPreset == CompressionPreset.SOCIAL_25MB) {
+                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                            Text("Target File Size Limit", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(10f, 15f, 25f, 50f, 100f).forEach { mb ->
+                                    FilterChip(
+                                        selected = kotlin.math.abs(selectedTargetMb - mb) < 0.5f,
+                                        onClick = { selectedTargetMb = mb },
+                                        label = { Text("${mb.toInt()} MB") }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
 
                     // Mute Audio Switch
                     Row(
@@ -581,7 +627,8 @@ fun VideoCompressorScreen(
 
                     // Live Estimate Banner
                     if (estimatedOut != null) {
-                        val (estBytes, estSavedPct, estDims) = estimatedOut
+                        val (triple, estVideoBps) = estimatedOut
+                        val (estBytes, estSavedPct, estDims) = triple
                         Spacer(Modifier.height(14.dp))
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -593,9 +640,9 @@ fun VideoCompressorScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        "Estimated Output",
+                                        "Estimated Output • ${String.format(Locale.US, "%.1f", estVideoBps / 1_000_000.0)} Mbps",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -606,12 +653,10 @@ fun VideoCompressorScreen(
                                         color = tokens.primaryAccent
                                     )
                                 }
-                                if (estSavedPct > 0) {
-                                    VaStatusChip(
-                                        label = "~$estSavedPct% smaller",
-                                        color = Color(0xFF16A34A)
-                                    )
-                                }
+                                VaStatusChip(
+                                    label = if (estSavedPct > 0) "~$estSavedPct% smaller" else "Full Quality",
+                                    color = if (estSavedPct > 0) Color(0xFF16A34A) else tokens.primaryAccent
+                                )
                             }
                         }
                     }
@@ -629,7 +674,7 @@ fun VideoCompressorScreen(
                                     targetShortSide = targetShortSide,
                                     qualityFactor = customQuality,
                                     muteAudio = muteAudio,
-                                    targetMaxMb = selectedPreset.targetMaxMb
+                                    targetMaxMb = effectiveMaxMb
                                 )
                             )
                         },
@@ -854,7 +899,7 @@ private fun CompressionResultCard(
                 onClick = onCompare,
                 modifier = Modifier.weight(1f).testTag("compressor_compare_btn")
             ) {
-                Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Compare")
             }

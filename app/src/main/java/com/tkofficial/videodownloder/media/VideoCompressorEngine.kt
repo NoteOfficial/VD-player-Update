@@ -53,35 +53,41 @@ enum class CompressionPreset(
 ) {
     ULTRA_SAVE(
         label = "Ultra Save",
-        subtitle = "Smallest file • strong compression",
+        subtitle = "Smallest file • maximum compression (25% quality)",
         defaultShortSide = 720,
-        qualityFactor = 0.24f,
+        qualityFactor = 0.25f,
         preferHevc = true
     ),
     BALANCED_HD(
         label = "Balanced HD",
-        subtitle = "Crisp HD • great size reduction",
+        subtitle = "Crisp HD • balanced size & clarity (55% quality)",
         defaultShortSide = 720,
-        qualityFactor = 0.44f
+        qualityFactor = 0.55f
     ),
     HIGH_QUALITY(
         label = "High Quality",
-        subtitle = "Best clarity • gentle shrink",
+        subtitle = "Sharp 1080p look • gentle shrink (80% quality)",
         defaultShortSide = 1080,
-        qualityFactor = 0.72f
+        qualityFactor = 0.80f
+    ),
+    ORIGINAL_100(
+        label = "100% Quality",
+        subtitle = "Full clarity • keeps original resolution & detail",
+        defaultShortSide = 0,
+        qualityFactor = 1.00f
     ),
     SOCIAL_25MB(
-        label = "Share 25 MB",
-        subtitle = "Fits chat & social limits",
+        label = "Target Size",
+        subtitle = "Fit an exact MB limit for chat & uploads",
         defaultShortSide = 720,
-        qualityFactor = 0.40f,
+        qualityFactor = 0.50f,
         targetMaxMb = 25f
     ),
     CUSTOM(
         label = "Custom",
-        subtitle = "Pick size, codec & audio",
+        subtitle = "Fine-tune quality (10%–100%), resolution & codec",
         defaultShortSide = 0,
-        qualityFactor = 0.50f
+        qualityFactor = 0.60f
     )
 }
 
@@ -108,7 +114,7 @@ data class VideoCompressionRequest(
     val preset: CompressionPreset,
     val codec: VideoCodecChoice,
     val targetShortSide: Int, // 0 = keep original
-    val qualityFactor: Float, // 0.15f .. 1.0f
+    val qualityFactor: Float, // 0.10f .. 1.00f
     val muteAudio: Boolean,
     val targetMaxMb: Float? = null
 )
@@ -601,8 +607,8 @@ class VideoCompressorEngine(
 
     companion object {
         const val DEFAULT_AUDIO_BITRATE_BPS = 96_000
-        const val MIN_VIDEO_BITRATE_BPS = 250_000
-        const val MAX_VIDEO_BITRATE_BPS = 12_000_000
+        const val MIN_VIDEO_BITRATE_BPS = 200_000
+        const val MAX_VIDEO_BITRATE_BPS = 16_000_000
 
         /**
          * Scales dimensions proportionally so the shorter edge never exceeds [targetShortSide].
@@ -639,14 +645,13 @@ class VideoCompressorEngine(
             targetMaxMb: Float?,
             muteAudio: Boolean
         ): Int {
-            val factor = (if (preset == CompressionPreset.CUSTOM) customQualityFactor else preset.qualityFactor)
-                .coerceIn(0.15f, 1.0f)
+            val factor = customQualityFactor.coerceIn(0.10f, 1.00f)
             val pixels = (width.toLong() * height.toLong()).coerceAtLeast(320L * 240L)
-            // Baseline bits per pixel at 30fps: ~0.032 (Ultra Save) up to ~0.135 (High Quality).
-            val bpp = 0.025 + (factor * 0.115)
+            // Baseline bits per pixel at 30fps: ~0.025 (10%) up to ~0.185 (100% full clarity).
+            val bpp = 0.015 + (factor * 0.170)
             val pixelBasedBps = (pixels * 30.0 * bpp).toLong()
 
-            val effectiveMaxMb = targetMaxMb ?: preset.targetMaxMb
+            val effectiveMaxMb = targetMaxMb ?: if (preset == CompressionPreset.SOCIAL_25MB) preset.targetMaxMb else null
             val sizeCapBps = if (effectiveMaxMb != null && effectiveMaxMb > 1f && durationMs > 1000L) {
                 val totalTargetBits = (effectiveMaxMb * 0.92f * 1024f * 1024f * 8f).toLong()
                 val totalBps = (totalTargetBits * 1000L) / durationMs
@@ -656,9 +661,13 @@ class VideoCompressorEngine(
                 Long.MAX_VALUE
             }
 
-            // Never exceed 90% of a high-bitrate source unless user explicitly picks High Quality.
+            // Full 100% quality preserves up to 98% of source bitrate; lower qualities shrink aggressively.
             val sourceCapBps = if (sourceBitrateBps > 500_000L) {
-                val ratio = if (preset == CompressionPreset.HIGH_QUALITY) 0.85 else 0.72
+                val ratio = when {
+                    factor >= 0.95f -> 0.98
+                    factor >= 0.70f -> 0.88
+                    else -> 0.78
+                }
                 (sourceBitrateBps * ratio).toLong()
             } else {
                 MAX_VIDEO_BITRATE_BPS.toLong()

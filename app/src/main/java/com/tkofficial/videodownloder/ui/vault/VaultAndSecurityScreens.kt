@@ -1,5 +1,8 @@
 package com.tkofficial.videodownloder.ui.vault
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.BitmapFactory
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,22 +41,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -70,10 +77,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -82,7 +91,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -560,6 +572,7 @@ fun SecurityCenterScreen(
     val report by viewModel.integrityReport.collectAsStateWithLifecycle()
     val statusMsg by viewModel.statusMessage.collectAsStateWithLifecycle()
 
+    val scope = rememberCoroutineScope()
     var showPinSetupDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { viewModel.runIntegrityAudit() }
@@ -572,6 +585,26 @@ fun SecurityCenterScreen(
 
     val biometricSupported = remember {
         BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) == BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    val checklistItems = remember(pinState.first, report, settings.verifySha256AfterDownload, settings.browserAdBlockEnabled, settings.hideThumbnailsInRecents) {
+        listOf(
+            SecurityCheckItem("App & Vault PIN", pinState.first != null, "Required to lock private vault and app"),
+            SecurityCheckItem("AES-256 Hardware Keystore", report?.keystoreAvailable == true, "Vault keys stay inside Android Keystore"),
+            SecurityCheckItem("Developer Identity Verified", report?.developerIdentityValid == true, "Matches official publisher metadata"),
+            SecurityCheckItem("Package Integrity Verified", report?.packageValid == true, "Checks installed package name authenticity"),
+            SecurityCheckItem("Download SHA-256 Verification", settings.verifySha256AfterDownload, "Computes digest after downloads complete"),
+            SecurityCheckItem("Browser Ad & Tracker Shield", settings.browserAdBlockEnabled, "Blocks known ad and tracker hosts"),
+            SecurityCheckItem("Recents Screenshot Protection", settings.hideThumbnailsInRecents, "Applies FLAG_SECURE to hide previews")
+        )
+    }
+    val passedCount = checklistItems.count { it.passed }
+    val totalChecks = checklistItems.size
+    val scoreFraction = if (totalChecks > 0) passedCount.toFloat() / totalChecks.toFloat() else 0f
+    val scoreColor = when {
+        passedCount >= 6 -> tokens.success
+        passedCount >= 4 -> tokens.warning
+        else -> tokens.danger
     }
 
     Scaffold(
@@ -593,8 +626,79 @@ fun SecurityCenterScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Live Security Score & Checklist
             item {
                 VaCard(highlighted = true) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = scoreColor, modifier = Modifier.size(28.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("Live Protection Score", style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    text = "$passedCount of $totalChecks protections active",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        VaStatusChip(label = "$passedCount / $totalChecks", color = scoreColor)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { scoreFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = scoreColor,
+                        trackColor = scoreColor.copy(alpha = 0.16f)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        checklistItems.forEach { check ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (check.passed) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
+                                    contentDescription = if (check.passed) "Active" else "Not active",
+                                    tint = if (check.passed) tokens.success else tokens.warning,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = check.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = check.detail,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = if (check.passed) "ON" else "OFF",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (check.passed) tokens.success else tokens.warning
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Access Protection (PIN, Biometric, App Lock, Vault)
+            item {
+                VaCard {
                     Text(stringResource(R.string.sec_access_protection), style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -607,35 +711,78 @@ fun SecurityCenterScreen(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            VaButton(onClick = { showPinSetupDialog = true }) {
+                            VaButton(
+                                onClick = { showPinSetupDialog = true },
+                                modifier = Modifier.testTag("sec_pin_setup_btn")
+                            ) {
                                 Text(if (pinState.first != null) stringResource(R.string.sec_change) else stringResource(R.string.sec_set_pin))
                             }
                             if (pinState.first != null) {
-                                VaOutlinedButton(onClick = viewModel::disablePin) { Text(stringResource(R.string.btn_clear)) }
+                                VaOutlinedButton(
+                                    onClick = viewModel::disablePin,
+                                    modifier = Modifier.testTag("sec_pin_clear_btn")
+                                ) { Text(stringResource(R.string.btn_clear)) }
                             }
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    SecurityToggleRow(
+                        title = "App Lock",
+                        subtitle = if (pinState.first != null) "Require PIN or biometric when reopening VD Player" else "Set a PIN above to enable App Lock",
+                        checked = settings.appLockEnabled && pinState.first != null,
+                        enabled = pinState.first != null,
+                        testTag = "sec_app_lock_switch",
+                        onCheckedChange = { en -> viewModel.updateSettings { it.copy(appLockEnabled = en) } }
+                    )
                     Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.sec_biometric_title), style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                if (biometricSupported) stringResource(R.string.sec_biometric_ready)
-                                else stringResource(R.string.sec_biometric_unavailable),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                        Switch(
-                            checked = settings.biometricEnabled,
-                            enabled = biometricSupported,
-                            onCheckedChange = { en -> viewModel.updateSettings { it.copy(biometricEnabled = en) } }
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
+                    SecurityToggleRow(
+                        title = stringResource(R.string.sec_biometric_title),
+                        subtitle = if (biometricSupported) stringResource(R.string.sec_biometric_ready) else stringResource(R.string.sec_biometric_unavailable),
+                        checked = settings.biometricEnabled,
+                        enabled = biometricSupported,
+                        testTag = "sec_biometric_switch",
+                        onCheckedChange = { en -> viewModel.updateSettings { it.copy(biometricEnabled = en) } }
+                    )
+                    Spacer(Modifier.height(10.dp))
                     VaPrimaryButton(text = stringResource(R.string.menu_vault), icon = Icons.Rounded.Lock, onClick = onOpenVault)
                 }
             }
 
+            // Download, Browser & Screen Privacy Shields
+            item {
+                VaCard {
+                    Text("Download & Privacy Shields", style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.height(10.dp))
+                    SecurityToggleRow(
+                        title = "Verify SHA-256 after download",
+                        subtitle = "Generate real SHA-256 checksum for downloaded files",
+                        checked = settings.verifySha256AfterDownload,
+                        enabled = true,
+                        testTag = "sec_sha256_switch",
+                        onCheckedChange = { en -> viewModel.updateSettings { it.copy(verifySha256AfterDownload = en) } }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SecurityToggleRow(
+                        title = "Browser Ad & Tracker Shield",
+                        subtitle = "Block known ad networks, trackers, and risky popups",
+                        checked = settings.browserAdBlockEnabled,
+                        enabled = true,
+                        testTag = "sec_adblock_switch",
+                        onCheckedChange = { en -> viewModel.updateSettings { it.copy(browserAdBlockEnabled = en) } }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SecurityToggleRow(
+                        title = "Hide Thumbnails in Recents",
+                        subtitle = "Block screenshots & recent-apps preview using FLAG_SECURE",
+                        checked = settings.hideThumbnailsInRecents,
+                        enabled = true,
+                        testTag = "sec_hide_recents_switch",
+                        onCheckedChange = { en -> viewModel.updateSettings { it.copy(hideThumbnailsInRecents = en) } }
+                    )
+                }
+            }
+
+            // Integrity Audit & Certificate Fingerprint
             report?.let { rep ->
                 item {
                     VaCard {
@@ -657,9 +804,36 @@ fun SecurityCenterScreen(
                         Text(stringResource(R.string.sec_keystore_label, ksStatus), style = MaterialTheme.typography.bodyMedium)
                         Text(stringResource(R.string.sec_debuggable, rep.isDebuggableBuild.toString()), style = MaterialTheme.typography.bodyMedium)
                         Text(stringResource(R.string.sec_debugger, rep.isDebuggerAttached.toString()), style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(6.dp))
-                        Text(stringResource(R.string.sec_cert_sha256), style = MaterialTheme.typography.labelLarge)
-                        Text(rep.signingCertSha256, style = MaterialTheme.typography.labelSmall)
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(stringResource(R.string.sec_cert_sha256), style = MaterialTheme.typography.labelLarge)
+                            VaIconButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("VD Player SHA-256", rep.signingCertSha256))
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Signing certificate fingerprint copied")
+                                    }
+                                },
+                                modifier = Modifier.testTag("sec_copy_fingerprint_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "Copy fingerprint",
+                                    tint = tokens.primaryAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = rep.signingCertSha256,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         if (rep.suspiciousEnvironmentFlags.isNotEmpty()) {
                             Spacer(Modifier.height(6.dp))
                             VaStatusChip(rep.suspiciousEnvironmentFlags.joinToString(), tokens.warning)
@@ -671,7 +845,10 @@ fun SecurityCenterScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(8.dp))
-                        VaOutlinedButton(onClick = viewModel::runIntegrityAudit) { Text(stringResource(R.string.sec_rerun_audit)) }
+                        VaOutlinedButton(
+                            onClick = viewModel::runIntegrityAudit,
+                            modifier = Modifier.testTag("sec_rerun_audit_btn")
+                        ) { Text(stringResource(R.string.sec_rerun_audit)) }
                     }
                 }
             }
@@ -728,4 +905,41 @@ private fun launchBiometricPrompt(
         .setNegativeButtonText(negativeText)
         .build()
     prompt.authenticate(info)
+}
+
+private data class SecurityCheckItem(
+    val title: String,
+    val passed: Boolean,
+    val detail: String
+)
+
+@Composable
+private fun SecurityToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
 }

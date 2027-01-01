@@ -53,15 +53,10 @@ object FormatUtils {
 
     fun isValidDownloadUrl(url: String, allowHttp: Boolean = false): Boolean {
         val trimmed = url.trim()
-        if (trimmed.isBlank()) return false
-        return try {
-            val uri = URI(trimmed)
-            val scheme = uri.scheme?.lowercase(Locale.US) ?: return false
-            val validScheme = if (allowHttp) (scheme == "https" || scheme == "http") else (scheme == "https")
-            validScheme && !uri.host.isNullOrBlank() && !trimmed.any { it.isWhitespace() }
-        } catch (_: Exception) {
-            false
-        }
+        if (trimmed.isBlank() || trimmed.any { it.isWhitespace() }) return false
+        return com.tkofficial.videodownloder.security.DownloadSecurityGuard
+            .validateDownloadUrl(trimmed, allowCleartextHttp = allowHttp)
+            .allowed
     }
 
     fun extractHost(url: String): String {

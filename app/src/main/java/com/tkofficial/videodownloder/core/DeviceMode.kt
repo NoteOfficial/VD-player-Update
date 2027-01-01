@@ -46,7 +46,8 @@ object DeviceModeHelper {
         val isChromeOs = runCatching {
             pm.hasSystemFeature("org.chromium.arc") ||
                 pm.hasSystemFeature("org.chromium.arc.device_management") ||
-                pm.hasSystemFeature(PackageManager.FEATURE_PC)
+                (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1 &&
+                    pm.hasSystemFeature(PackageManager.FEATURE_PC))
         }.getOrDefault(false)
         if (isChromeOs) return true
 

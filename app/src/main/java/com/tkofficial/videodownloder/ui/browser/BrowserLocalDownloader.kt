@@ -83,7 +83,9 @@ class BrowserLocalDownloader(
         val cleanExt = rawName.substringAfterLast('.', "").takeIf { it.length in 1..6 }
             ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(guessedMime)?.takeIf { it.isNotBlank() }
             ?: "bin"
-        val fileName = FormatUtils.sanitizeFileName(rawName, cleanExt)
+        val safeRaw = com.tkofficial.videodownloder.security.DownloadSecurityGuard.sanitizeSafeFileName(rawName, cleanExt)
+        val fileName = FormatUtils.sanitizeFileName(safeRaw, cleanExt)
+        val risky = com.tkofficial.videodownloder.security.DownloadSecurityGuard.isRiskyExecutableFile(fileName)
 
         val initial = BrowserLocalDownloadItem(
             id = id,
@@ -95,9 +97,9 @@ class BrowserLocalDownloader(
 
         val job = scope.launch {
             if (url.startsWith("data:", ignoreCase = true)) {
-                handleDataUri(id, fileName, guessedMime, url)
+                handleDataUri(id, fileName, guessedMime, url, risky)
             } else {
-                handleHttpDownload(id, fileName, guessedMime, url, userAgent, referer)
+                handleHttpDownload(id, fileName, guessedMime, url, userAgent, referer, risky)
             }
         }
         activeJobs[id] = job
@@ -140,7 +142,7 @@ class BrowserLocalDownloader(
         }
     }
 
-    private fun handleDataUri(id: String, fileName: String, mimeType: String, dataUrl: String) {
+    private fun handleDataUri(id: String, fileName: String, mimeType: String, dataUrl: String, isRisky: Boolean) {
         try {
             val comma = dataUrl.indexOf(',')
             require(comma > 0) { "Invalid data URL" }
@@ -151,9 +153,14 @@ class BrowserLocalDownloader(
             } else {
                 Uri.decode(payload).toByteArray(Charsets.UTF_8)
             }
+            val shaPrefix = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(bytes)
+                .take(6)
+                .joinToString("") { "%02x".format(it) }
             val target = openOutputTarget(fileName, mimeType)
             target.stream.use { it.write(bytes) }
             target.commit()
+            val securityTag = if (isRisky) " • Verify source before opening • SHA-256: $shaPrefix" else " • SHA-256: $shaPrefix"
             updateItem(id) {
                 it.copy(
                     downloadedBytes = bytes.size.toLong(),
@@ -161,7 +168,7 @@ class BrowserLocalDownloader(
                     progressPercent = 100,
                     status = BrowserDownloadStatus.COMPLETED,
                     savedUriString = target.uriString,
-                    savedPathLabel = target.label
+                    savedPathLabel = target.label + securityTag
                 )
             }
         } catch (e: Exception) {
@@ -177,10 +184,16 @@ class BrowserLocalDownloader(
         mimeType: String,
         url: String,
         userAgent: String?,
-        referer: String?
+        referer: String?,
+        isRisky: Boolean
     ) {
         var target: OutputTarget? = null
         try {
+            val check = com.tkofficial.videodownloder.security.DownloadSecurityGuard
+                .validateDownloadUrl(url, allowCleartextHttp = true)
+            if (!check.allowed) {
+                error(check.reason ?: "Blocked unsafe download URL.")
+            }
             val reqBuilder = Request.Builder().url(url)
             if (!userAgent.isNullOrBlank()) reqBuilder.header("User-Agent", userAgent)
             if (!referer.isNullOrBlank()) reqBuilder.header("Referer", referer)
@@ -197,6 +210,7 @@ class BrowserLocalDownloader(
                 val total = body.contentLength()
                 target = openOutputTarget(fileName, resolvedMime)
 
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
                 var downloaded = 0L
                 var lastEmitMs = 0L
                 val buf = ByteArray(64 * 1024)
@@ -209,6 +223,7 @@ class BrowserLocalDownloader(
                                 throw CancellationException("Cancelled")
                             }
                             out.write(buf, 0, read)
+                            digest.update(buf, 0, read)
                             downloaded += read
                             val now = System.currentTimeMillis()
                             if (now - lastEmitMs >= 160L) {
@@ -228,6 +243,9 @@ class BrowserLocalDownloader(
                     }
                 }
                 target!!.commit()
+                val shaPrefix = digest.digest().take(6).joinToString("") { "%02x".format(it) }
+                val warningSuffix = if (isRisky) " • Verify source before opening" else ""
+                val protoSuffix = if (check.isCleartextHttp) " • HTTP" else ""
                 updateItem(id) {
                     it.copy(
                         downloadedBytes = downloaded,
@@ -236,7 +254,7 @@ class BrowserLocalDownloader(
                         mimeType = resolvedMime,
                         status = BrowserDownloadStatus.COMPLETED,
                         savedUriString = target!!.uriString,
-                        savedPathLabel = target!!.label
+                        savedPathLabel = "${target!!.label}$protoSuffix$warningSuffix • SHA-256: $shaPrefix"
                     )
                 }
             }
