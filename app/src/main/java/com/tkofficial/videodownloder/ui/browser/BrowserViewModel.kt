@@ -60,6 +60,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _blockedCount = MutableStateFlow(0)
     val blockedCount: StateFlow<Int> = _blockedCount.asStateFlow()
 
+    private val _sessionBlockedTotal = MutableStateFlow(0)
+    val sessionBlockedTotal: StateFlow<Int> = _sessionBlockedTotal.asStateFlow()
+
+    private val _currentThreat = MutableStateFlow(
+        UrlThreatAssessment("", "", ThreatLevel.SAFE, "Ready", emptyList())
+    )
+    val currentThreat: StateFlow<UrlThreatAssessment> = _currentThreat.asStateFlow()
+
     private val _desktopMode = MutableStateFlow(false)
     val desktopMode: StateFlow<Boolean> = _desktopMode.asStateFlow()
 
@@ -121,15 +129,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _blockedCount.value = 0
     }
 
+    fun updateThreatForUrl(url: String) {
+        _currentThreat.value = BrowserCyberShield.assessUrl(url)
+    }
+
     fun interceptBlockedRequest(url: String, isMainFrame: Boolean): WebResourceResponse? {
         if (!adBlockEnabledSnapshot) return null
         if (!BrowserAdBlocker.shouldBlock(url, isMainFrame)) return null
         _blockedCount.update { it + 1 }
+        _sessionBlockedTotal.update { it + 1 }
         return BrowserAdBlocker.blockedResponseFor(url)
     }
 
     fun recordBlockedPopup() {
         _blockedCount.update { it + 1 }
+        _sessionBlockedTotal.update { it + 1 }
     }
 
     fun saveTabWebViewState(tabId: String, webView: WebView) {

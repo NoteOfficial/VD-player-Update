@@ -620,7 +620,10 @@ class MediaStudioEngine(
         return runCatching {
             val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
             list.codecInfos.any { info ->
-                info.isEncoder && info.supportedTypes.any { it.equals(mimeType, ignoreCase = true) }
+                if (!info.isEncoder) return@any false
+                if (!info.supportedTypes.any { it.equals(mimeType, ignoreCase = true) }) return@any false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info.isSoftwareOnly) return@any false
+                VideoCompressorEngine.isHardwareEncoderName(info.name)
             }
         }.getOrDefault(false)
     }

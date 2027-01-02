@@ -684,11 +684,18 @@ object BrowserAdBlocker {
         }
 
         if (isAllowlisted) {
-            // Even on allowlisted hosts (e.g., youtube.com, adblock.turtlecute.org), still block explicit ad paths
+            // Even on allowlisted hosts (e.g., youtube.com, adblock.turtlecute.org), still block explicit ad/telemetry paths
             return pathAndQuery.startsWith("/pagead/") ||
                 pathAndQuery.contains("/ads.js") ||
                 pathAndQuery.contains("/ad.js") ||
-                pathAndQuery.contains("/adsbygoogle")
+                pathAndQuery.contains("/adsbygoogle") ||
+                pathAndQuery.contains("/api/stats/ads") ||
+                pathAndQuery.contains("/ptracking") ||
+                pathAndQuery.contains("/get_midroll_info") ||
+                pathAndQuery.contains("/ad_break") ||
+                pathAndQuery.contains("/ima3") ||
+                pathAndQuery.contains("/vast") ||
+                pathAndQuery.contains("/vpaid")
         }
 
         // Subdomain heuristic (e.g., ads.site.com, analytics.site.com, metrics.site.com)
@@ -699,6 +706,11 @@ object BrowserAdBlocker {
             }
         }
 
+        // Video pre-roll / VAST / VPAID / ad-break path patterns
+        if (VIDEO_AD_PATTERNS.any { pattern -> pathAndQuery.contains(pattern) }) {
+            return true
+        }
+
         // Path / script pattern match
         if (BLOCKED_URL_PATTERNS.any { pattern -> pathAndQuery.contains(pattern) }) {
             return true
@@ -707,9 +719,32 @@ object BrowserAdBlocker {
         return false
     }
 
+    private val VIDEO_AD_PATTERNS = listOf(
+        "/vast",
+        "/vpaid",
+        "/ima3",
+        "/preroll",
+        "/midroll",
+        "/postroll",
+        "/ad_break",
+        "/api/stats/ads",
+        "/ptracking",
+        "/log_event?",
+        "/popunder",
+        "/clickunder",
+        "/advert.js",
+        "/adserver"
+    )
+
     /** Returns true if a top-level navigation points to a known ad/popunder/redirect network. */
     fun shouldBlockNavigation(url: String): Boolean {
         if (url.isBlank()) return false
+        val low = url.lowercase(Locale.US)
+        if (low.startsWith("intent://") || low.startsWith("market://")) {
+            if (low.contains("pop") || low.contains("ad") || low.contains("click") || low.contains("promo")) {
+                return true
+            }
+        }
         return shouldBlock(url, isMainFrame = false)
     }
 
@@ -788,6 +823,18 @@ object BrowserAdBlocker {
                     };
                 }
             } catch (e) {}
+            try {
+                if (typeof Notification !== 'undefined' && Notification.requestPermission) {
+                    Notification.requestPermission = function() { return Promise.resolve('denied'); };
+                }
+            } catch (e) {}
+            try {
+                Object.defineProperty(window, 'onbeforeunload', {
+                    configurable: true,
+                    get: function() { return null; },
+                    set: function() {}
+                });
+            } catch (e) {}
             var selector = [
                 'ins.adsbygoogle', '.adsbygoogle', '[id^="div-gpt-ad"]', '[id^="google_ads_"]',
                 '[data-ad-slot]', '[data-ad-client]', '[data-google-query-id]',
@@ -795,10 +842,14 @@ object BrowserAdBlocker {
                 '.adbox', '.adsbox', '.advert', '.advertisement', '.sponsored-ad',
                 '.taboola-widget', '[id^="taboola-"]', '.OUTBRAIN', '[class*="mgid"]',
                 '[class*="popunder"]', '[id*="popunder"]',
+                'ytd-ad-slot-renderer', 'ytd-in-feed-ad-layout-renderer',
+                'ytd-display-ad-renderer', '.ytp-ad-overlay-container',
+                '.ytp-ad-message-container', '#player-ads', 'ytm-promoted-sparkles-web-renderer',
                 'iframe[src*="doubleclick.net"]', 'iframe[src*="googlesyndication.com"]',
                 'iframe[src*="adnxs.com"]', 'iframe[src*="popads.net"]',
                 'iframe[src*="exoclick.com"]', 'iframe[src*="adsterra"]',
-                'iframe[src*="realsrv"]', 'iframe[id^="google_ads"]'
+                'iframe[src*="realsrv"]', 'iframe[id^="google_ads"]',
+                'iframe[src*="magsrv"]', 'iframe[src*="tsyndicate"]'
             ].join(',');
             try {
                 var style = document.createElement('style');
@@ -811,18 +862,44 @@ object BrowserAdBlocker {
                     try {
                         var nodes = document.querySelectorAll(selector);
                         for (var i = 0; i < nodes.length; i++) {
-                            if (nodes[i] && nodes[i].parentNode) nodes[i].style.setProperty('display', 'none', 'important');
+                            if (nodes[i] && nodes[i].style) nodes[i].style.setProperty('display', 'none', 'important');
+                        }
+                        var links = document.querySelectorAll('a[ping]');
+                        for (var j = 0; j < links.length; j++) {
+                            links[j].removeAttribute('ping');
+                        }
+                        var vw = window.innerWidth || 0;
+                        var vh = window.innerHeight || 0;
+                        if (vw > 200 && vh > 200) {
+                            var fixed = document.querySelectorAll('div,a');
+                            for (var k = 0; k < fixed.length && k < 200; k++) {
+                                var el = fixed[k];
+                                if (el.getAttribute('role') === 'dialog' || el.children.length > 0) continue;
+                                var cs = window.getComputedStyle(el);
+                                if (cs.position === 'fixed' && parseInt(cs.zIndex || '0', 10) >= 9999) {
+                                    var r = el.getBoundingClientRect();
+                                    if (r.width >= vw * 0.85 && r.height >= vh * 0.85 &&
+                                        (cs.opacity === '0' || cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent')) {
+                                        el.style.setProperty('display', 'none', 'important');
+                                        el.style.setProperty('pointer-events', 'none', 'important');
+                                    }
+                                }
+                            }
                         }
                     } catch (e) {}
                 };
                 purge();
+                var purgeTimer = null;
                 if (typeof MutationObserver !== 'undefined' && document.documentElement) {
                     var obs = new MutationObserver(function(muts) {
+                        if (purgeTimer) return;
                         var hit = false;
                         for (var i = 0; i < muts.length; i++) {
                             if (muts[i].addedNodes && muts[i].addedNodes.length) { hit = true; break; }
                         }
-                        if (hit) purge();
+                        if (hit) {
+                            purgeTimer = setTimeout(function() { purgeTimer = null; purge(); }, 120);
+                        }
                     });
                     obs.observe(document.documentElement, { childList: true, subtree: true });
                 }

@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -829,6 +830,7 @@ private fun MainNavigationChromeScaffold(
         !onVideoRoute
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val outerMaxWidthDp = maxWidth.value.toInt()
         val useSideChrome = isPcMode && showPrimaryNav
         val useExpandedSidebar = useSideChrome && maxWidth >= DeviceModeHelper.PC_SIDEBAR_EXPANDED_WIDTH_DP.dp
         val toggleTargetMode = if (isPcMode) DeviceUiMode.MOBILE else DeviceUiMode.PC
@@ -881,11 +883,12 @@ private fun MainNavigationChromeScaffold(
                 },
                 content = { innerPadding ->
                     if (isPcMode && !onVideoRoute) {
+                        val contentMax = DeviceModeHelper.recommendedContentMaxWidthDp(outerMaxWidthDp)
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.TopCenter
                         ) {
-                            Box(modifier = Modifier.fillMaxSize().widthIn(max = 1280.dp)) {
+                            Box(modifier = Modifier.fillMaxSize().widthIn(max = contentMax.dp)) {
                                 content(innerPadding)
                             }
                         }
@@ -1230,8 +1233,13 @@ private fun VaDesktopSidebar(
                     .padding(vertical = 3.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (selected) tokens.primaryAccent.copy(alpha = 0.14f) else Color.Transparent)
+                    .border(
+                        width = if (selected) 1.dp else 0.dp,
+                        color = if (selected) tokens.primaryAccent.copy(alpha = 0.35f) else Color.Transparent,
+                        shape = RoundedCornerShape(12.dp)
+                    )
                     .clickable { onSelect(tab.route) }
-                    .padding(horizontal = 12.dp, vertical = 11.dp)
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
                     .testTag("sidebar_${tab.testTag}")
             ) {
                 Icon(
@@ -1265,8 +1273,47 @@ private fun VaDesktopSidebar(
         SidebarToolItem("Video Compressor", Icons.Rounded.Compress) { onOpenQuickTool(VideoCompressorRoute) }
         SidebarToolItem("Media Studio", Icons.Rounded.AutoFixHigh) { onOpenQuickTool(MediaStudioRoute) }
         SidebarToolItem("Theme Studio", Icons.Rounded.Palette) { onOpenQuickTool(ThemeStudioRoute) }
+        SidebarToolItem("Security Center", Icons.Rounded.Security) { onOpenQuickTool(SecurityCenterRoute) }
 
         Spacer(Modifier.weight(1f))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = tokens.success.copy(alpha = 0.12f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { onOpenQuickTool(SecurityCenterRoute) }
+                .testTag("sidebar_security_status")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.Security,
+                    contentDescription = "Open Security Center",
+                    tint = tokens.success,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Desktop Shield Active",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = tokens.success,
+                        maxLines = 1
+                    )
+                    Text(
+                        "HTTPS & Ad Filter",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = tokens.elevatedSurface,

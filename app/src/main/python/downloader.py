@@ -49,12 +49,12 @@ PROGRESSIVE_FALLBACK_SELECTOR = (
 # Multi-client fallback profiles for YouTube extraction & downloads
 # None lets yt-dlp choose its built-in default strategy first.
 YOUTUBE_CLIENT_PROFILES: List[Optional[List[str]]] = [
-    None,
     ["android_vr"],
-    ["tv"],
-    ["mweb"],
     ["ios"],
     ["android"],
+    ["tv"],
+    ["mweb"],
+    None,
     ["web_safari"],
 ]
 
@@ -352,6 +352,7 @@ def _build_format_list(info: Dict[str, Any]) -> List[Dict[str, Any]]:
 def _base_ydl_opts(
     cookie_file: Optional[str] = None,
     yt_client_profile: Optional[List[str]] = None,
+    target_url: str = "",
 ) -> Dict[str, Any]:
     opts: Dict[str, Any] = {
         "noplaylist": True,
@@ -360,19 +361,24 @@ def _base_ydl_opts(
         "no_color": True,
         "cachedir": False,
         "nocheckcertificate": False,
-        "socket_timeout": 30,
-        "retries": 6,
-        "extractor_retries": 3,
-        "fragment_retries": 8,
-        "file_access_retries": 3,
-        "concurrent_fragment_downloads": 8,
-        "http_chunk_size": 16 * 1024 * 1024,
+        "continuedl": True,
+        "part": True,
+        "socket_timeout": 60,
+        "retries": 10,
+        "extractor_retries": 5,
+        "fragment_retries": 15,
+        "file_access_retries": 5,
+        "concurrent_fragment_downloads": 4,
         "buffersize": 256 * 1024,
         "http_headers": {
             "User-Agent": DESKTOP_USER_AGENT,
             "Accept-Language": "en-US,en;q=0.9",
         },
     }
+    # Chunked Range requests prevent YouTube throttling on huge/long files,
+    # while FB/IG/TikTok CDNs often reject Range chunking with 403/400.
+    if target_url and media_images._extract_youtube_id(target_url):
+        opts["http_chunk_size"] = 10 * 1024 * 1024
     if yt_client_profile:
         opts["extractor_args"] = {"youtube": {"player_client": list(yt_client_profile)}}
     if cookie_file and os.path.isfile(cookie_file):
@@ -394,7 +400,7 @@ def _extract_with_ydl(url: str, cookie_file: Optional[str]) -> Dict[str, Any]:
 
     for profile in profiles:
         try:
-            opts = _base_ydl_opts(cookie_file, yt_client_profile=profile)
+            opts = _base_ydl_opts(cookie_file, yt_client_profile=profile, target_url=url)
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=False)
             if not info:
@@ -1117,7 +1123,7 @@ def download_media(
 
     def run_single(selector: str, prefix: str, profile: Optional[List[str]]) -> str:
         out_tmpl = os.path.join(out_dir, f"{prefix}.%(ext)s")
-        opts = _base_ydl_opts(cookie_file, yt_client_profile=profile)
+        opts = _base_ydl_opts(cookie_file, yt_client_profile=profile, target_url=url)
         opts["format"] = selector
         opts["outtmpl"] = out_tmpl
         opts["progress_hooks"] = [hook]
@@ -1149,6 +1155,8 @@ def download_media(
                     code = classify_error(msg)
                     if code == "DRM_PROTECTED":
                         return "", "This video is protected and cannot be downloaded."
+                    if code in ("AUTH_REQUIRED", "ENGINE_OUTDATED", "GEO_BLOCKED") and len(client_profiles) > 1:
+                        break
         return "", last_err
 
     ts = int(time.time() * 1000)

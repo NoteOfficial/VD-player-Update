@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.SafeBrowsingResponse
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -156,6 +157,8 @@ fun BrowserScreen(
     val localDownloads by viewModel.localDownloads.collectAsStateWithLifecycle()
     val adBlockEnabled by viewModel.adBlockEnabled.collectAsStateWithLifecycle()
     val blockedCount by viewModel.blockedCount.collectAsStateWithLifecycle()
+    val sessionBlockedTotal by viewModel.sessionBlockedTotal.collectAsStateWithLifecycle()
+    val currentThreat by viewModel.currentThreat.collectAsStateWithLifecycle()
     val desktopMode by viewModel.desktopMode.collectAsStateWithLifecycle()
     val sessionRestored by viewModel.sessionRestored.collectAsStateWithLifecycle()
 
@@ -200,6 +203,12 @@ fun BrowserScreen(
     var showHistoryDialog by remember { mutableStateOf(false) }
     var showDetectedSheet by remember { mutableStateOf(false) }
     var showDownloadsSheet by remember { mutableStateOf(false) }
+    var showShieldSheet by remember { mutableStateOf(false) }
+    var safeBrowsingWarningUrl by remember { mutableStateOf<String?>(null) }
+    var pendingSafeBrowsingCallback by remember { mutableStateOf<SafeBrowsingResponse?>(null) }
+    var pendingDownloadRisk by remember {
+        mutableStateOf<Triple<DownloadRiskAssessment, () -> Unit, String>?>(null)
+    }
     var detectedFilter by remember { mutableStateOf<MediaCategory?>(null) }
 
     val isBookmarked = bookmarks.any { it.url == currentTab.url }
@@ -269,12 +278,23 @@ fun BrowserScreen(
                 placeholder = { Text(stringResource(R.string.browser_url_hint)) },
                 singleLine = true,
                 leadingIcon = {
-                    Icon(
-                        imageVector = if (isHttps) Icons.Rounded.Lock else Icons.Rounded.WarningAmber,
-                        contentDescription = if (isHttps) "Secure HTTPS" else "Insecure HTTP",
-                        tint = if (isHttps) tokens.success else tokens.warning,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    val lockTint = when (currentThreat.level) {
+                        ThreatLevel.HIGH_RISK -> tokens.danger
+                        ThreatLevel.SUSPICIOUS, ThreatLevel.INSECURE_HTTP -> tokens.warning
+                        ThreatLevel.SAFE -> if (isHttps) tokens.success else tokens.warning
+                    }
+                    VaIconButton(onClick = { showShieldSheet = true }) {
+                        Icon(
+                            imageVector = if (isHttps && currentThreat.level == ThreatLevel.SAFE) {
+                                Icons.Rounded.Lock
+                            } else {
+                                Icons.Rounded.WarningAmber
+                            },
+                            contentDescription = "Site security details",
+                            tint = lockTint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { navigateTo(addressText) }),
@@ -485,29 +505,33 @@ fun BrowserScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (adBlockEnabled) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = tokens.success.copy(alpha = 0.14f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                viewModel.toggleAdBlock()
-                                webViewRef?.reload()
-                            }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = (if (adBlockEnabled) tokens.success else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showShieldSheet = true }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = tokens.success, modifier = Modifier.size(14.dp))
-                            Text(
-                                text = if (blockedCount > 0) "$blockedCount blocked" else "Shield ON",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = tokens.success
-                            )
-                        }
+                        Icon(
+                            Icons.Rounded.Shield,
+                            contentDescription = "Shield details",
+                            tint = if (adBlockEnabled) tokens.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = when {
+                                !adBlockEnabled -> "Shield OFF"
+                                blockedCount > 0 -> "$blockedCount blocked"
+                                else -> "Shield ON"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (adBlockEnabled) tokens.success else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
                 SPEED_DIAL_SITES.forEach { (label, siteUrl) ->
@@ -612,7 +636,7 @@ fun BrowserScreen(
                                     allowFileAccessFromFileURLs = false
                                     @Suppress("DEPRECATION")
                                     allowUniversalAccessFromFileURLs = false
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                     javaScriptCanOpenWindowsAutomatically = false
                                     setSupportMultipleWindows(true)
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -628,19 +652,28 @@ fun BrowserScreen(
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, !viewModel.adBlockEnabledSnapshot)
 
-                                // Real local-storage download listener for ANY file tapped in the browser
+                                // Real local-storage download listener with defensive file-type & HTTP check
                                 setDownloadListener { dlUrl, userAgent, contentDisposition, mimetype, _ ->
                                     if (!dlUrl.isNullOrBlank()) {
-                                        viewModel.startLocalDownload(
-                                            url = dlUrl,
-                                            userAgent = userAgent,
-                                            contentDisposition = contentDisposition,
-                                            mimeType = mimetype,
-                                            referer = url
-                                        )
-                                        showDownloadsSheet = true
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar("Downloading to Downloads/VDPlayer…")
+                                        val startAction = {
+                                            viewModel.startLocalDownload(
+                                                url = dlUrl,
+                                                userAgent = userAgent,
+                                                contentDisposition = contentDisposition,
+                                                mimeType = mimetype,
+                                                referer = url
+                                            )
+                                            showDownloadsSheet = true
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("Downloading to Downloads/VDPlayer…")
+                                            }
+                                            Unit
+                                        }
+                                        val risk = BrowserCyberShield.assessDownload(dlUrl, contentDisposition, mimetype)
+                                        if (risk.requiresConfirmation) {
+                                            pendingDownloadRisk = Triple(risk, startAction, dlUrl)
+                                        } else {
+                                            startAction()
                                         }
                                     }
                                 }
@@ -697,10 +730,34 @@ fun BrowserScreen(
                                 webViewClient = object : WebViewClient() {
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                         viewModel.clearDetectedMedia()
-                                        viewModel.resetBlockedCount()
+                                        val newHost = FormatUtils.extractHost(url.orEmpty())
+                                        val oldHost = FormatUtils.extractHost(currentTab.url)
+                                        if (newHost.isNotBlank() && !newHost.equals(oldHost, ignoreCase = true)) {
+                                            viewModel.resetBlockedCount()
+                                        }
+                                        viewModel.updateThreatForUrl(url.orEmpty())
                                         webCanGoBack = view?.canGoBack() == true
                                         if (viewModel.adBlockEnabledSnapshot) {
                                             view?.evaluateJavascript(BrowserAdBlocker.COSMETIC_AND_POPUP_SHIELD_JS, null)
+                                        }
+                                    }
+
+                                    override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                        super.onPageCommitVisible(view, url)
+                                        if (viewModel.adBlockEnabledSnapshot) {
+                                            view?.evaluateJavascript(BrowserAdBlocker.COSMETIC_AND_POPUP_SHIELD_JS, null)
+                                        }
+                                    }
+
+                                    override fun onSafeBrowsingHit(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        threatType: Int,
+                                        callback: SafeBrowsingResponse?
+                                    ) {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                            safeBrowsingWarningUrl = request?.url?.toString().orEmpty()
+                                            pendingSafeBrowsingCallback = callback
                                         }
                                     }
 
@@ -708,7 +765,12 @@ fun BrowserScreen(
                                         val reqUri = request?.url ?: return false
                                         val fullUrl = reqUri.toString()
                                         val scheme = reqUri.scheme?.lowercase().orEmpty()
+                                        val hasGesture = request.hasGesture()
                                         if (viewModel.adBlockEnabledSnapshot && BrowserAdBlocker.shouldBlockNavigation(fullUrl)) {
+                                            viewModel.recordBlockedPopup()
+                                            return true
+                                        }
+                                        if (BrowserCyberShield.isRiskyExternalScheme(scheme, hasGesture)) {
                                             viewModel.recordBlockedPopup()
                                             return true
                                         }
@@ -1228,6 +1290,145 @@ fun BrowserScreen(
                 VaTextButton(onClick = { viewModel.clearHistory() }) {
                     Text(stringResource(R.string.btn_clear), color = tokens.danger)
                 }
+            }
+        )
+    }
+
+    // Real Security & Ad Shield Details Sheet (zero fake percentages)
+    if (showShieldSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showShieldSheet = false },
+            containerColor = tokens.cardSurface
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = when (currentThreat.level) {
+                            ThreatLevel.HIGH_RISK -> tokens.danger
+                            ThreatLevel.SUSPICIOUS, ThreatLevel.INSECURE_HTTP -> tokens.warning
+                            ThreatLevel.SAFE -> if (adBlockEnabled) tokens.success else MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Browser Shield & Security", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            currentThreat.title + (currentThreat.host.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    VaCard(modifier = Modifier.weight(1f), contentPadding = PaddingValues(10.dp)) {
+                        Text(blockedCount.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = tokens.primaryAccent)
+                        Text("Blocked on page", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    VaCard(modifier = Modifier.weight(1f), contentPadding = PaddingValues(10.dp)) {
+                        Text(sessionBlockedTotal.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = tokens.success)
+                        Text("Blocked this session", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                VaCard(contentPadding = PaddingValues(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Active Local Protections", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text("• Ad & tracker filter: ${if (adBlockEnabled) "ON" else "OFF"}", style = MaterialTheme.typography.bodySmall)
+                        Text("• Mixed HTTP content: Blocked", style = MaterialTheme.typography.bodySmall)
+                        Text("• Third-party cookies: ${if (adBlockEnabled) "Blocked" else "Allowed"}", style = MaterialTheme.typography.bodySmall)
+                        Text("• Safe Browsing engine: Enabled", style = MaterialTheme.typography.bodySmall)
+                        Text("• Auto popups & notification spam: Blocked", style = MaterialTheme.typography.bodySmall)
+                        Text("• Risky download prompt (.apk/.exe): Active", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (currentThreat.reasons.isNotEmpty()) {
+                    VaCard(contentPadding = PaddingValues(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Site Checks", style = MaterialTheme.typography.titleSmall, color = tokens.warning, fontWeight = FontWeight.SemiBold)
+                            currentThreat.reasons.forEach { reason ->
+                                Text("• $reason", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                VaButton(
+                    onClick = {
+                        viewModel.toggleAdBlock()
+                        showShieldSheet = false
+                        webViewRef?.reload()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (adBlockEnabled) "Disable Shield & Reload" else "Enable Shield & Reload")
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+
+    // Safe Browsing Threat Warning Dialog
+    safeBrowsingWarningUrl?.let { badUrl ->
+        AlertDialog(
+            onDismissRequest = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    pendingSafeBrowsingCallback?.backToSafety(true)
+                }
+                pendingSafeBrowsingCallback = null
+                safeBrowsingWarningUrl = null
+            },
+            title = { Text("Dangerous Site Blocked") },
+            text = {
+                Text("Google Safe Browsing flagged this page as potentially harmful:\n$badUrl")
+            },
+            confirmButton = {
+                VaButton(onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        pendingSafeBrowsingCallback?.backToSafety(true)
+                    }
+                    pendingSafeBrowsingCallback = null
+                    safeBrowsingWarningUrl = null
+                }) { Text("Back to Safety") }
+            },
+            dismissButton = {
+                VaTextButton(onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        pendingSafeBrowsingCallback?.proceed(false)
+                    }
+                    pendingSafeBrowsingCallback = null
+                    safeBrowsingWarningUrl = null
+                }) { Text("Proceed", color = tokens.danger) }
+            }
+        )
+    }
+
+    // Risky Executable / Unencrypted Download Confirmation Dialog
+    pendingDownloadRisk?.let { (risk, startAction, dlUrl) ->
+        AlertDialog(
+            onDismissRequest = { pendingDownloadRisk = null },
+            title = { Text(if (risk.isHighRisk) "Security Warning: Risky File" else "Unencrypted Download") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(risk.fileLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(risk.warningMessage ?: "Confirm before downloading this file.")
+                    Text(
+                        FormatUtils.extractHost(dlUrl),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                VaButton(onClick = {
+                    pendingDownloadRisk = null
+                    startAction()
+                }) { Text("Download Anyway") }
+            },
+            dismissButton = {
+                VaTextButton(onClick = { pendingDownloadRisk = null }) { Text("Cancel") }
             }
         )
     }

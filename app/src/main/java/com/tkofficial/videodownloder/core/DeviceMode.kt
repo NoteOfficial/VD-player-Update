@@ -60,6 +60,12 @@ object DeviceModeHelper {
         return uiModeType == Configuration.UI_MODE_TYPE_DESK
     }
 
+    fun recommendedContentMaxWidthDp(screenWidthDp: Int): Int = when {
+        screenWidthDp >= 1440 -> 1360
+        screenWidthDp >= 1024 -> 1180
+        else -> 960
+    }
+
     /**
      * Human-readable label for the current detected form factor.
      */

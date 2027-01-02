@@ -15,7 +15,7 @@ object StoragePreflight {
     private const val MAX_EXTRA_HEADROOM_BYTES = 500L * 1024L * 1024L
 
     fun getStagingDir(context: Context): File =
-        File(context.cacheDir, "engine_staging").apply { if (!exists()) mkdirs() }
+        File(context.filesDir, "engine_staging").apply { if (!exists()) mkdirs() }
 
     fun getAvailableBytes(dir: File): Long = runCatching {
         if (!dir.exists()) dir.mkdirs()
@@ -35,13 +35,17 @@ object StoragePreflight {
     }
 
     fun cleanStagingCache(context: Context): Long {
-        val dir = File(context.cacheDir, "engine_staging")
-        if (!dir.exists()) return 0L
         var freed = 0L
-        dir.walkBottomUp().forEach { f ->
-            if (f != dir) {
-                val sz = if (f.isFile) f.length() else 0L
-                if (f.delete()) freed += sz
+        listOf(
+            File(context.cacheDir, "engine_staging"),
+            File(context.filesDir, "engine_staging")
+        ).forEach { dir ->
+            if (!dir.exists()) return@forEach
+            dir.walkBottomUp().forEach { f ->
+                if (f != dir) {
+                    val sz = if (f.isFile) f.length() else 0L
+                    if (f.delete()) freed += sz
+                }
             }
         }
         return freed

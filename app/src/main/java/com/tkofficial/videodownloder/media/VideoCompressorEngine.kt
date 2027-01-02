@@ -17,6 +17,7 @@ import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -299,7 +300,13 @@ class VideoCompressorEngine(
             targetVideoBps
         }
 
-        val codecLabel = if (useHevc) "H.265 (HEVC)" else "H.264 (MP4)"
+        val hasRealHw = hasHardwareEncoder(if (useHevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
+        val codecLabel = when {
+            useHevc && hasRealHw -> "Hardware H.265"
+            useHevc -> "H.265 (HEVC)"
+            hasRealHw -> "Hardware H.264"
+            else -> "H.264 (MP4)"
+        }
         _state.value = CompressionState.Compressing(
             label = "Preparing $codecLabel (${outW}×${outH})…",
             progressPercent = 0,
@@ -320,30 +327,42 @@ class VideoCompressorEngine(
         if (request.muteAudio) {
             editedBuilder.setRemoveAudio(true)
         }
+        val videoEffects = mutableListOf<androidx.media3.common.Effect>()
         val shouldScale = meta.width > 0 && meta.height > 0 && (outW < meta.width || outH < meta.height)
         if (shouldScale) {
-            editedBuilder.setEffects(
-                Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT)))
-            )
+            videoEffects.add(Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT))
+        }
+        // Cap 60/90/120fps videos to 30fps on save presets — cuts encode time ~50% while staying smooth.
+        val shouldCapFps = request.preset in setOf(
+            CompressionPreset.ULTRA_SAVE,
+            CompressionPreset.BALANCED_HD,
+            CompressionPreset.SOCIAL_25MB
+        )
+        if (shouldCapFps) {
+            videoEffects.add(FrameDropEffect.createDefaultFrameDropEffect(30f))
+        }
+        if (videoEffects.isNotEmpty()) {
+            editedBuilder.setEffects(Effects(emptyList(), videoEffects))
         }
 
         val videoMime = if (useHevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
-        val encoderFactory = DefaultEncoderFactory.Builder(context)
-            .setRequestedVideoEncoderSettings(
-                VideoEncoderSettings.Builder()
-                    .setBitrate(effectiveVideoBps)
-                    .build()
+        val encoderSettings = VideoEncoderSettings.Builder()
+            .setBitrate(effectiveVideoBps)
+            .setiFrameIntervalSeconds(3f)
+            .setEncoderPerformanceParameters(
+                /* operatingRate = */ Int.MAX_VALUE,
+                /* priority = */ 0
             )
+            .build()
+        val encoderFactory = DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(encoderSettings)
             .setEnableFallback(true)
             .build()
 
+        // Omit forced setAudioMimeType so Media3 passes through AAC audio cleanly with zero re-encoding overhead.
         val transformerBuilder = Transformer.Builder(context)
             .setVideoMimeType(videoMime)
             .setEncoderFactory(encoderFactory)
-
-        if (!request.muteAudio && meta.hasAudio) {
-            transformerBuilder.setAudioMimeType(MimeTypes.AUDIO_AAC)
-        }
 
         transformerBuilder.addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
@@ -588,7 +607,10 @@ class VideoCompressorEngine(
     private fun hasHardwareEncoder(mimeType: String): Boolean {
         return runCatching {
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-                info.isEncoder && info.supportedTypes.any { it.equals(mimeType, ignoreCase = true) }
+                if (!info.isEncoder) return@any false
+                if (!info.supportedTypes.any { it.equals(mimeType, ignoreCase = true) }) return@any false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info.isSoftwareOnly) return@any false
+                isHardwareEncoderName(info.name)
             }
         }.getOrDefault(false)
     }
@@ -613,6 +635,20 @@ class VideoCompressorEngine(
         const val DEFAULT_AUDIO_BITRATE_BPS = 96_000
         const val MIN_VIDEO_BITRATE_BPS = 150_000
         const val MAX_VIDEO_BITRATE_BPS = 16_000_000
+
+        /**
+         * Pure JVM-testable filter rejecting Android software CPU encoders (`c2.android.*`, `OMX.google.*`)
+         * so mid-range phones never fall into a 45-60 minute software HEVC encode crawl.
+         */
+        fun isHardwareEncoderName(codecName: String): Boolean {
+            val low = codecName.trim().lowercase()
+            if (low.isBlank()) return false
+            return !low.startsWith("c2.android.") &&
+                !low.startsWith("omx.google.") &&
+                !low.startsWith("omx.ffmpeg.") &&
+                !low.contains(".sw.") &&
+                !low.contains("software")
+        }
 
         /**
          * Scales dimensions proportionally so the shorter edge never exceeds [targetShortSide].

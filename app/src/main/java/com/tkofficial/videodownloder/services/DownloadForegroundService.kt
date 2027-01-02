@@ -115,6 +115,13 @@ class DownloadForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15+ dataSync FGS timeout guard: release wake lock and stop gracefully without crashing.
+        releaseWakeLock()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         stopDebounceJob?.cancel()
         collectorJob?.cancel()

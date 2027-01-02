@@ -297,7 +297,9 @@ class HybridExtractionEngine(
                 }
                 onProgress(LocalDownloadProgress("MERGING", vStage.length() + aStage.length(), vStage.length() + aStage.length(), 0L, 0L))
                 finalTargetFile.parentFile?.mkdirs()
-                val muxResult = MediaMuxerProcessor.muxVideoAndAudio(vStage, aStage, finalTargetFile)
+                val muxResult = MediaMuxerProcessor.muxVideoAndAudio(vStage, aStage, finalTargetFile) { written, total ->
+                    onProgress(LocalDownloadProgress("MERGING", written, total, 0L, 0L))
+                }
                 runCatching { vStage.delete() }
                 runCatching { aStage.delete() }
                 return@withContext muxResult.fold(
@@ -437,7 +439,9 @@ class HybridExtractionEngine(
                             onProgress(
                                 LocalDownloadProgress("MERGING", maxDownloadedSeen.get(), maxTotalSeen.get(), 0L, 0L)
                             )
-                            val muxResult = MediaMuxerProcessor.muxVideoAndAudio(vFile, aFile, finalTargetFile)
+                            val muxResult = MediaMuxerProcessor.muxVideoAndAudio(vFile, aFile, finalTargetFile) { written, total ->
+                                onProgress(LocalDownloadProgress("MERGING", written, total, 0L, 0L))
+                            }
                             runCatching { vFile.delete() }
                             runCatching { aFile.delete() }
                             muxResult.fold(
@@ -485,7 +489,9 @@ class HybridExtractionEngine(
         }
 
         val (firstOutcome, shouldRetryProgressive) = runPythonDownload(forceProgressive = false)
-        if (firstOutcome.ok || cancelFlagFile.exists()) return@withContext firstOutcome
+        if (firstOutcome.ok || cancelFlagFile.exists() || firstOutcome.errorCode == "DRM_PROTECTED") {
+            return@withContext firstOutcome
+        }
 
         // If native muxing failed (e.g., server returned incompatible video codec), retry combined video+audio MP4
         val pyOutcome = if (shouldRetryProgressive && spec.requiresMerge && !spec.mediaKind.equals("audio", true)) {
@@ -493,7 +499,9 @@ class HybridExtractionEngine(
         } else {
             firstOutcome
         }
-        if (pyOutcome.ok || cancelFlagFile.exists()) return@withContext pyOutcome
+        if (pyOutcome.ok || cancelFlagFile.exists() || pyOutcome.errorCode == "DRM_PROTECTED") {
+            return@withContext pyOutcome
+        }
 
         // Fallback to direct progressive URL via OkHttp ONLY when it is NOT a silent video-only track
         val directFallback = if (!spec.requiresMerge) {
@@ -509,7 +517,8 @@ class HybridExtractionEngine(
                 rawUrl = directFallback,
                 destFile = finalTargetFile,
                 cancelFlagFile = cancelFlagFile,
-                onProgress = onProgress
+                onProgress = onProgress,
+                customUserAgent = spec.userAgent
             )
             if (directOutcome.ok) return@withContext directOutcome
         }
@@ -517,7 +526,10 @@ class HybridExtractionEngine(
         pyOutcome
     }
 
-    /** Multi-profile redirect-safe OkHttp CDN retry (CUSTOM -> BROWSER -> MOBILE -> DESKTOP_NO_REF -> CRAWLER). */
+    /**
+     * Multi-profile redirect-safe OkHttp CDN downloader with HTTP Range resume (.part files)
+     * and 10 MB chunking for googlevideo.com so multi-GB / 5-hour downloads survive transient drops.
+     */
     fun downloadWithCdnProfiles(
         rawUrl: String,
         destFile: File,
@@ -531,100 +543,329 @@ class HybridExtractionEngine(
             return LocalDownloadOutcome(ok = false, errorCode = "INVALID_URL", errorMessage = reason)
         }
 
-        val referer = inferCdnReferer(url)
+        val isGoogleVideo = url.contains("googlevideo.com", ignoreCase = true)
+        val isNativeYtClientUa = !customUserAgent.isNullOrBlank() && (
+            customUserAgent.contains("com.google.android.apps.youtube", ignoreCase = true) ||
+                customUserAgent.contains("com.google.android.youtube", ignoreCase = true) ||
+                customUserAgent.contains("com.google.ios.youtube", ignoreCase = true)
+            )
+        val referer = if (isNativeYtClientUa) null else inferCdnReferer(url)
         val profiles = buildList {
             if (!customUserAgent.isNullOrBlank()) {
-                add(Triple(customUserAgent, "*/*", referer))
+                add(Triple(customUserAgent, "*/*", if (isNativeYtClientUa) null else referer))
             }
             add(Triple(resolveCdnUserAgent(url), "*/*", referer))
             add(Triple(MOBILE_UA, "*/*", referer))
             add(Triple(DESKTOP_UA, "*/*", null))
             add(Triple(CRAWLER_UA, "*/*", null))
-        }
-        val client = KotlinDirectExtractor.buildRedirectSafeClient(okHttpClient, cookieVault)
-            .newBuilder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
+        }.distinctBy { "${it.first}|${it.third}" }
 
+        // Do NOT attach browser cookies when using native YouTube app/VR/iOS player UAs.
+        val client = KotlinDirectExtractor.buildRedirectSafeClient(
+            baseClient = okHttpClient,
+            cookieVault = cookieVault,
+            attachCookies = !isNativeYtClientUa
+        )
+        val partFile = File("${destFile.absolutePath}.part")
         var lastError = "CDN request failed"
+
         for ((ua, accept, ref) in profiles) {
+            if (cancelFlagFile?.exists() == true) {
+                return LocalDownloadOutcome(ok = false, errorCode = "CANCELLED", errorMessage = "Cancelled")
+            }
+
+            if (isGoogleVideo) {
+                val chunked = downloadChunkedWithResume(
+                    client = client,
+                    url = url,
+                    partFile = partFile,
+                    destFile = destFile,
+                    userAgent = ua,
+                    accept = accept,
+                    referer = ref,
+                    cancelFlagFile = cancelFlagFile,
+                    onProgress = onProgress
+                )
+                if (chunked.ok || chunked.errorCode == "CANCELLED") return chunked
+                lastError = chunked.errorMessage ?: lastError
+                continue
+            }
+
+            val streamed = downloadStreamWithResume(
+                client = client,
+                url = url,
+                partFile = partFile,
+                destFile = destFile,
+                userAgent = ua,
+                accept = accept,
+                referer = ref,
+                cancelFlagFile = cancelFlagFile,
+                onProgress = onProgress
+            )
+            if (streamed.ok || streamed.errorCode == "CANCELLED") return streamed
+            lastError = streamed.errorMessage ?: lastError
+        }
+        return LocalDownloadOutcome(ok = false, errorCode = "FORMAT_UNAVAILABLE", errorMessage = lastError)
+    }
+
+    private fun downloadChunkedWithResume(
+        client: OkHttpClient,
+        url: String,
+        partFile: File,
+        destFile: File,
+        userAgent: String,
+        accept: String,
+        referer: String?,
+        cancelFlagFile: File?,
+        onProgress: ((LocalDownloadProgress) -> Unit)?
+    ): LocalDownloadOutcome {
+        destFile.parentFile?.mkdirs()
+        var written = if (partFile.exists()) partFile.length() else 0L
+        var totalBytes = -1L
+        val startedAt = System.currentTimeMillis()
+        var lastEmit = 0L
+        var retries = 0
+        val buf = ByteArray(256 * 1024)
+
+        while (true) {
+            if (cancelFlagFile?.exists() == true) {
+                return LocalDownloadOutcome(ok = false, errorCode = "CANCELLED", errorMessage = "Cancelled")
+            }
+            if (totalBytes > 0L && written >= totalBytes) break
+            val rangeEnd = if (totalBytes > 0L) {
+                minOf(written + YOUTUBE_CHUNK_BYTES - 1L, totalBytes - 1L)
+            } else {
+                written + YOUTUBE_CHUNK_BYTES - 1L
+            }
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Accept", accept)
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .header("Range", "bytes=$written-$rangeEnd")
+                .apply {
+                    if (!referer.isNullOrBlank()) header("Referer", referer)
+                }
+                .build()
+            try {
+                client.newCall(req).execute().use { resp ->
+                    if (resp.code == 416 && written > 0L) {
+                        totalBytes = written
+                        return@use
+                    }
+                    if (!resp.isSuccessful && resp.code != 206) {
+                        if (resp.code in setOf(403, 404, 410)) {
+                            return LocalDownloadOutcome(ok = false, errorCode = "FORMAT_UNAVAILABLE", errorMessage = "HTTP ${resp.code}")
+                        }
+                        throw java.io.IOException("HTTP ${resp.code}")
+                    }
+                    val ctype = resp.header("Content-Type").orEmpty()
+                    if (ctype.contains("text/html", ignoreCase = true)) {
+                        return LocalDownloadOutcome(ok = false, errorCode = "FORMAT_UNAVAILABLE", errorMessage = "Server returned HTML instead of media")
+                    }
+                    val contentRange = resp.header("Content-Range").orEmpty()
+                    val parsedTotal = contentRange.substringAfterLast('/', "").trim().toLongOrNull()
+                    if (parsedTotal != null && parsedTotal > 0L) {
+                        totalBytes = parsedTotal
+                    }
+                    val isPartial = resp.code == 206
+                    val bodyStream = resp.body?.byteStream() ?: throw java.io.IOException("Empty stream")
+                    if (!isPartial && written > 0L) {
+                        partFile.delete()
+                        written = 0L
+                    }
+                    java.io.RandomAccessFile(partFile, "rw").use { raf ->
+                        if (isPartial) raf.seek(written)
+                        bodyStream.use { input ->
+                            while (true) {
+                                if (cancelFlagFile?.exists() == true) {
+                                    return LocalDownloadOutcome(ok = false, errorCode = "CANCELLED", errorMessage = "Cancelled")
+                                }
+                                val read = input.read(buf)
+                                if (read == -1) break
+                                raf.write(buf, 0, read)
+                                written += read
+                                val now = System.currentTimeMillis()
+                                if (onProgress != null && now - lastEmit >= 500L) {
+                                    lastEmit = now
+                                    val elapsedSec = ((now - startedAt).coerceAtLeast(1L)) / 1000.0
+                                    val speed = (written / elapsedSec).toLong()
+                                    val eta = if (totalBytes > written && speed > 0L) (totalBytes - written) / speed else -1L
+                                    onProgress(LocalDownloadProgress("DOWNLOADING", written, totalBytes, speed, eta))
+                                }
+                            }
+                        }
+                    }
+                    retries = 0
+                    if (!isPartial) {
+                        totalBytes = written
+                    }
+                }
+            } catch (t: Throwable) {
+                retries++
+                if (retries > MAX_CDN_RESUME_RETRIES) {
+                    return LocalDownloadOutcome(
+                        ok = false,
+                        errorCode = "NETWORK_DROP",
+                        errorMessage = LogSanitizer.sanitize(t.localizedMessage ?: "Download interrupted")
+                    )
+                }
+                try {
+                    Thread.sleep(minOf(1000L * retries, 5000L))
+                } catch (_: InterruptedException) {
+                    return LocalDownloadOutcome(ok = false, errorCode = "CANCELLED", errorMessage = "Cancelled")
+                }
+            }
+        }
+
+        if (partFile.exists() && partFile.length() > 0L) {
+            if (destFile.exists()) destFile.delete()
+            if (!partFile.renameTo(destFile)) {
+                partFile.copyTo(destFile, overwrite = true)
+                partFile.delete()
+            }
+            onProgress?.invoke(LocalDownloadProgress("DOWNLOADING", destFile.length(), destFile.length(), 0L, 0L))
+            return LocalDownloadOutcome(ok = true, filePath = destFile.absolutePath, bytesWritten = destFile.length())
+        }
+        return LocalDownloadOutcome(ok = false, errorCode = "FORMAT_UNAVAILABLE", errorMessage = "Output file is empty")
+    }
+
+    private fun downloadStreamWithResume(
+        client: OkHttpClient,
+        url: String,
+        partFile: File,
+        destFile: File,
+        userAgent: String,
+        accept: String,
+        referer: String?,
+        cancelFlagFile: File?,
+        onProgress: ((LocalDownloadProgress) -> Unit)?
+    ): LocalDownloadOutcome {
+        destFile.parentFile?.mkdirs()
+        var written = if (partFile.exists()) partFile.length() else 0L
+        var totalBytes = -1L
+        val startedAt = System.currentTimeMillis()
+        var lastEmit = 0L
+        var retries = 0
+        val buf = ByteArray(256 * 1024)
+
+        while (retries <= MAX_CDN_RESUME_RETRIES) {
             if (cancelFlagFile?.exists() == true) {
                 return LocalDownloadOutcome(ok = false, errorCode = "CANCELLED", errorMessage = "Cancelled")
             }
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", ua)
+                .header("User-Agent", userAgent)
                 .header("Accept", accept)
                 .header("Accept-Language", "en-US,en;q=0.9")
                 .apply {
-                    if (!ref.isNullOrBlank()) header("Referer", ref)
+                    if (!referer.isNullOrBlank()) header("Referer", referer)
+                    if (written > 0L) header("Range", "bytes=$written-")
                 }
                 .build()
             try {
                 client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val ctype = resp.header("Content-Type").orEmpty()
-                        if (!ctype.contains("text/html", ignoreCase = true)) {
-                            destFile.parentFile?.mkdirs()
-                            val totalBytes = resp.body?.contentLength() ?: -1L
-                            var written = 0L
-                            val startedAt = System.currentTimeMillis()
-                            var lastEmit = 0L
-                            val buf = ByteArray(256 * 1024)
-                            resp.body?.byteStream()?.use { input ->
-                                destFile.outputStream().buffered(256 * 1024).use { output ->
-                                    while (true) {
-                                        if (cancelFlagFile?.exists() == true) {
-                                            runCatching { destFile.delete() }
-                                            return LocalDownloadOutcome(
-                                                ok = false,
-                                                errorCode = "CANCELLED",
-                                                errorMessage = "Cancelled"
-                                            )
-                                        }
-                                        val read = input.read(buf)
-                                        if (read == -1) break
-                                        output.write(buf, 0, read)
-                                        written += read
-                                        val now = System.currentTimeMillis()
-                                        if (onProgress != null && now - lastEmit >= 500L) {
-                                            lastEmit = now
-                                            val elapsedSec = ((now - startedAt).coerceAtLeast(1L)) / 1000.0
-                                            val speed = (written / elapsedSec).toLong()
-                                            val eta = if (totalBytes > written && speed > 0L) {
-                                                (totalBytes - written) / speed
-                                            } else -1L
-                                            onProgress(
-                                                LocalDownloadProgress("DOWNLOADING", written, totalBytes, speed, eta)
-                                            )
-                                        }
+                    if (resp.code == 416 && written > 0L) {
+                        totalBytes = written
+                        return@use
+                    }
+                    if (!resp.isSuccessful && resp.code != 206) {
+                        if (resp.code in setOf(400, 401, 403, 404, 406, 410)) {
+                            return LocalDownloadOutcome(ok = false, errorCode = "FORMAT_UNAVAILABLE", errorMessage = "HTTP ${resp.code}")
+                        }
+                        throw java.io.IOException("HTTP ${resp.code}")
+                    }
+                    val ctype = resp.header("Content-Type").orEmpty()
+                    if (ctype.contains("text/html", ignoreCase = true)) {
+                        return LocalDownloadOutcome(ok = false, errorCode = "FORMAT_UNAVAILABLE", errorMessage = "Server returned HTML instead of media")
+                    }
+                    val isPartial = resp.code == 206
+                    val cLen = resp.body?.contentLength() ?: -1L
+                    if (isPartial && cLen > 0L) {
+                        totalBytes = written + cLen
+                    } else if (!isPartial && cLen > 0L) {
+                        totalBytes = cLen
+                        written = 0L
+                    } else if (!isPartial) {
+                        written = 0L
+                    }
+                    val bodyStream = resp.body?.byteStream() ?: throw java.io.IOException("Empty stream")
+                    if (isPartial) {
+                        java.io.RandomAccessFile(partFile, "rw").use { raf ->
+                            raf.seek(written)
+                            bodyStream.use { input ->
+                                while (true) {
+                                    if (cancelFlagFile?.exists() == true) {
+                                        return LocalDownloadOutcome(ok = false, errorCode = "CANCELLED", errorMessage = "Cancelled")
+                                    }
+                                    val read = input.read(buf)
+                                    if (read == -1) break
+                                    raf.write(buf, 0, read)
+                                    written += read
+                                    val now = System.currentTimeMillis()
+                                    if (onProgress != null && now - lastEmit >= 500L) {
+                                        lastEmit = now
+                                        val elapsedSec = ((now - startedAt).coerceAtLeast(1L)) / 1000.0
+                                        val speed = (written / elapsedSec).toLong()
+                                        val eta = if (totalBytes > written && speed > 0L) (totalBytes - written) / speed else -1L
+                                        onProgress(LocalDownloadProgress("DOWNLOADING", written, totalBytes, speed, eta))
                                     }
                                 }
                             }
-                            if (destFile.exists() && destFile.length() > 0L) {
-                                onProgress?.invoke(
-                                    LocalDownloadProgress("DOWNLOADING", written, written, 0L, 0L)
-                                )
-                                return LocalDownloadOutcome(
-                                    ok = true,
-                                    filePath = destFile.absolutePath,
-                                    bytesWritten = destFile.length()
-                                )
-                            }
-                        } else {
-                            lastError = "Server returned HTML instead of media"
                         }
                     } else {
-                        lastError = "HTTP ${resp.code}"
-                        if (resp.code !in setOf(400, 403, 406, 416)) return@use
+                        partFile.outputStream().buffered(256 * 1024).use { output ->
+                            bodyStream.use { input ->
+                                while (true) {
+                                    if (cancelFlagFile?.exists() == true) {
+                                        return LocalDownloadOutcome(ok = false, errorCode = "CANCELLED", errorMessage = "Cancelled")
+                                    }
+                                    val read = input.read(buf)
+                                    if (read == -1) break
+                                    output.write(buf, 0, read)
+                                    written += read
+                                    val now = System.currentTimeMillis()
+                                    if (onProgress != null && now - lastEmit >= 500L) {
+                                        lastEmit = now
+                                        val elapsedSec = ((now - startedAt).coerceAtLeast(1L)) / 1000.0
+                                        val speed = (written / elapsedSec).toLong()
+                                        val eta = if (totalBytes > written && speed > 0L) (totalBytes - written) / speed else -1L
+                                        onProgress(LocalDownloadProgress("DOWNLOADING", written, totalBytes, speed, eta))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (totalBytes <= 0L || written >= totalBytes) {
+                        if (partFile.exists() && partFile.length() > 0L) {
+                            if (destFile.exists()) destFile.delete()
+                            if (!partFile.renameTo(destFile)) {
+                                partFile.copyTo(destFile, overwrite = true)
+                                partFile.delete()
+                            }
+                            onProgress?.invoke(LocalDownloadProgress("DOWNLOADING", destFile.length(), destFile.length(), 0L, 0L))
+                            return LocalDownloadOutcome(ok = true, filePath = destFile.absolutePath, bytesWritten = destFile.length())
+                        }
+                        return LocalDownloadOutcome(ok = false, errorCode = "FORMAT_UNAVAILABLE", errorMessage = "Output file is empty")
                     }
                 }
             } catch (t: Throwable) {
-                lastError = LogSanitizer.sanitize(t.localizedMessage ?: lastError)
+                retries++
+                if (retries > MAX_CDN_RESUME_RETRIES) {
+                    return LocalDownloadOutcome(
+                        ok = false,
+                        errorCode = "NETWORK_DROP",
+                        errorMessage = LogSanitizer.sanitize(t.localizedMessage ?: "Download interrupted")
+                    )
+                }
+                try {
+                    Thread.sleep(minOf(1000L * retries, 5000L))
+                } catch (_: InterruptedException) {
+                    return LocalDownloadOutcome(ok = false, errorCode = "CANCELLED", errorMessage = "Cancelled")
+                }
             }
         }
-        return LocalDownloadOutcome(ok = false, errorCode = "FORMAT_UNAVAILABLE", errorMessage = lastError)
+        return LocalDownloadOutcome(ok = false, errorCode = "NETWORK_DROP", errorMessage = "Download incomplete after retries")
     }
 
     companion object {
@@ -635,6 +876,8 @@ class HybridExtractionEngine(
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         const val CRAWLER_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
         private const val PYTHON_RETRY_COOLDOWN_MS = 30_000L
+        private const val YOUTUBE_CHUNK_BYTES = 10L * 1024L * 1024L
+        private const val MAX_CDN_RESUME_RETRIES = 6
 
         fun encodeLocalFormatSpec(
             sourceUrl: String,

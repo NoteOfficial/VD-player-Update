@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -417,11 +418,23 @@ fun DownloaderVaTheme(
         )
     }
 
-    // Lock system fontScale to 1f so text renders identically sized across all phones,
-    // while Theme Studio's own fontScale slider (0.85..1.20) remains fully responsive.
+    // Normalize density & lock fontScale across all phones so OS Display Size / Font Size
+    // settings never blow up layouts or text on other devices; Theme Studio's own fontScale
+    // slider (0.85..1.20) remains fully responsive.
     val currentDensity = LocalDensity.current
-    val lockedDensity = remember(currentDensity.density) {
-        Density(density = currentDensity.density, fontScale = 1f)
+    val displayMetrics = LocalContext.current.resources.displayMetrics
+    val lockedDensity = remember(currentDensity.density, displayMetrics.widthPixels, displayMetrics.heightPixels) {
+        val narrowPx = minOf(displayMetrics.widthPixels, displayMetrics.heightPixels).toFloat()
+        val approxSmallestDp = if (currentDensity.density > 0f) narrowPx / currentDensity.density else 412f
+        if (approxSmallestDp < 600f && narrowPx > 0f) {
+            val uniformDensity = (narrowPx / 412f).coerceIn(
+                currentDensity.density * 0.72f,
+                currentDensity.density * 1.06f
+            )
+            Density(density = uniformDensity, fontScale = 0.92f)
+        } else {
+            Density(density = currentDensity.density, fontScale = 0.94f)
+        }
     }
 
     CompositionLocalProvider(

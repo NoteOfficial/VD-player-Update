@@ -100,8 +100,13 @@ class DownloaderTest(unittest.TestCase):
     def test_youtube_client_profiles_include_multi_client_fallbacks(self):
         profiles = downloader._client_profiles_for_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         self.assertGreaterEqual(len(profiles), 5)
-        self.assertIsNone(profiles[0])
+        self.assertEqual(profiles[0], ["android_vr"])
+        self.assertIn(None, profiles)
         self.assertEqual(downloader._client_profiles_for_url("https://example.com/video.mp4"), [None])
+        yt_opts = downloader._base_ydl_opts(target_url="https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        fb_opts = downloader._base_ydl_opts(target_url="https://www.facebook.com/watch/?v=12345")
+        self.assertIn("http_chunk_size", yt_opts)
+        self.assertNotIn("http_chunk_size", fb_opts)
 
     def test_parse_innertube_player_json_progressive_mux_and_audio(self):
         import json

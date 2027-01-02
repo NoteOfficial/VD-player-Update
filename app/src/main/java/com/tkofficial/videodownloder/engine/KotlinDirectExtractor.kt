@@ -335,10 +335,16 @@ class KotlinDirectExtractor(
         private val SOCIAL_AUDIO_JSON_REGEX = Regex(""""audio_url"\s*:\s*"([^"]+)"""")
         private val SOCIAL_IMAGE_JSON_REGEX = Regex(""""(?:display_url|display_src)"\s*:\s*"([^"]+)"""")
 
-        fun buildRedirectSafeClient(baseClient: OkHttpClient, cookieVault: CookieVault): OkHttpClient {
+        fun buildRedirectSafeClient(
+            baseClient: OkHttpClient,
+            cookieVault: CookieVault,
+            attachCookies: Boolean = true
+        ): OkHttpClient {
             return baseClient.newBuilder()
-                .connectTimeout(18, TimeUnit.SECONDS)
-                .readTimeout(22, TimeUnit.SECONDS)
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(120, TimeUnit.SECONDS)
+                .writeTimeout(60, TimeUnit.SECONDS)
+                .callTimeout(0, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .addNetworkInterceptor { chain ->
@@ -348,9 +354,11 @@ class KotlinDirectExtractor(
                     if (!safe) {
                         throw IOException("Blocked unsafe redirect target: $reason")
                     }
+                    if (!attachCookies || !req.header("Cookie").isNullOrBlank()) {
+                        return@addNetworkInterceptor chain.proceed(req)
+                    }
                     val cookieHeader = cookieVault.buildCookieHeaderForUrl(urlStr)
                     val updated = req.newBuilder().apply {
-                        removeHeader("Cookie")
                         if (!cookieHeader.isNullOrBlank()) header("Cookie", cookieHeader)
                     }.build()
                     chain.proceed(updated)

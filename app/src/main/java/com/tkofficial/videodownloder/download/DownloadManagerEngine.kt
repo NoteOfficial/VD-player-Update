@@ -396,7 +396,7 @@ class DownloadManagerEngine(
                 for (item in queued) {
                     if (activeJobs.size >= maxConcurrent) break
                     if (activeJobs.containsKey(item.id)) continue
-                    if (item.retryCount > 2) {
+                    if (item.retryCount > 5) {
                         failDownload(item, item.errorMessage ?: "Download stopped after maximum retry attempts.")
                         continue
                     }
@@ -477,8 +477,10 @@ class DownloadManagerEngine(
             }
 
             val client = okHttpClient.newBuilder()
-                .connectTimeout(settings.requestTimeoutSeconds.coerceIn(10, 120).toLong(), TimeUnit.SECONDS)
-                .readTimeout(settings.requestTimeoutSeconds.coerceIn(10, 120).toLong(), TimeUnit.SECONDS)
+                .connectTimeout(settings.requestTimeoutSeconds.coerceIn(20, 120).toLong(), TimeUnit.SECONDS)
+                .readTimeout(120, TimeUnit.SECONDS)
+                .writeTimeout(60, TimeUnit.SECONDS)
+                .callTimeout(0, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .build()
@@ -703,7 +705,7 @@ class DownloadManagerEngine(
             val current = downloadDao.getById(downloadId) ?: return
             if (current.status in setOf("PAUSED", "CANCELLED", "COMPLETED", "FAILED")) return
             val reason = e.localizedMessage ?: "Network or storage I/O error"
-            if (latestSettings.autoRetryOnFailure && current.retryCount < 2) {
+            if (latestSettings.autoRetryOnFailure && current.retryCount < 5) {
                 downloadDao.update(
                     current.copy(
                         status = "QUEUED",
@@ -712,7 +714,7 @@ class DownloadManagerEngine(
                         updatedAt = System.currentTimeMillis()
                     )
                 )
-                delay(2000L * (current.retryCount + 1))
+                delay(minOf(2000L * (current.retryCount + 1), 10_000L))
             } else {
                 failDownload(current, reason)
             }
